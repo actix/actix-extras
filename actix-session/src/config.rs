@@ -244,6 +244,39 @@ impl<Store: SessionStore> SessionMiddlewareBuilder<Store> {
         self
     }
 
+    /// Set whether the session cookie has the [`Partitioned`] attribute.
+    ///
+    /// Browsers that support partitioning store a separate cookie for each top-level site.
+    /// For example, if two shops embed the same chat widget, the widget can keep a separate
+    /// session for each shop.
+    ///
+    /// With partitioning enabled, the middleware sets `Partitioned` and `Secure` on both the
+    /// session cookie and the removal cookie. This overrides [`cookie_secure(false)`](Self::cookie_secure).
+    ///
+    /// Default is `false`.
+    ///
+    /// # Examples
+    ///
+    /// For a widget in a cross-site iframe, set [`cookie_same_site`](Self::cookie_same_site) to
+    /// [`SameSite::None`]. With the default [`SameSite::Lax`], the browser omits the cookie
+    /// from the widget's requests.
+    ///
+    /// ```
+    /// use actix_session::{storage::CookieSessionStore, SessionMiddleware};
+    /// use actix_web::cookie::{Key, SameSite};
+    ///
+    /// let middleware = SessionMiddleware::builder(CookieSessionStore::default(), Key::generate())
+    ///     .cookie_partitioned(true)
+    ///     .cookie_same_site(SameSite::None)
+    ///     .build();
+    /// ```
+    ///
+    /// [`Partitioned`]: https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies/Partitioned_cookies
+    pub fn cookie_partitioned(mut self, partitioned: bool) -> Self {
+        self.configuration.cookie.partitioned = partitioned;
+        self
+    }
+
     /// Determines what type of session cookie should be used and how its lifecycle should be managed.
     /// Check out [`SessionLifecycle`]'s documentation for more details on the available options.
     ///
@@ -366,6 +399,7 @@ pub(crate) struct SessionConfiguration {
 #[derive(Clone)]
 pub(crate) struct CookieConfiguration {
     pub(crate) secure: bool,
+    pub(crate) partitioned: bool,
     pub(crate) http_only: bool,
     pub(crate) name: String,
     pub(crate) same_site: SameSite,
@@ -380,6 +414,7 @@ pub(crate) fn default_configuration(key: Key) -> Configuration {
     Configuration {
         cookie: CookieConfiguration {
             secure: true,
+            partitioned: false,
             http_only: true,
             name: "id".into(),
             same_site: SameSite::Lax,
