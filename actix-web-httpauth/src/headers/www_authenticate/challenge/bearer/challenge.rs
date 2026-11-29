@@ -2,7 +2,7 @@ use std::{borrow::Cow, fmt, str};
 
 use actix_web::{
     http::header::{HeaderValue, InvalidHeaderValue, TryIntoHeaderValue},
-    web::{BufMut, Bytes, BytesMut},
+    web::{Bytes, BytesMut},
 };
 
 use super::{super::Challenge, BearerBuilder, Error};
@@ -63,56 +63,48 @@ impl Bearer {
 #[doc(hidden)]
 impl Challenge for Bearer {
     fn to_bytes(&self) -> Bytes {
-        let desc_uri_required = self
-            .error_description
-            .as_ref()
-            .map_or(0, |desc| desc.len() + 20)
-            + self.error_uri.as_ref().map_or(0, |url| url.len() + 12);
-
-        let capacity = 6
-            + self.realm.as_ref().map_or(0, |realm| realm.len() + 9)
-            + self.scope.as_ref().map_or(0, |scope| scope.len() + 9)
-            + desc_uri_required;
+        let capacity = b"Bearer".len()
+            + self.realm.as_ref().map_or(0, |v| v.len() + 10)
+            + self.scope.as_ref().map_or(0, |v| v.len() + 10)
+            + self.error.as_ref().map_or(0, |v| v.as_str().len() + 10)
+            + self.error_description.as_ref().map_or(0, |v| v.len() + 22)
+            + self.error_uri.as_ref().map_or(0, |v| v.len() + 14);
 
         let mut buffer = BytesMut::with_capacity(capacity);
-        buffer.put(&b"Bearer"[..]);
+        buffer.extend_from_slice(b"Bearer");
 
         if let Some(ref realm) = self.realm {
-            buffer.put(&b" realm=\""[..]);
+            buffer.extend_from_slice(b" realm=\"");
             utils::put_quoted(&mut buffer, realm);
-            buffer.put_u8(b'"');
+            buffer.extend_from_slice(b"\",");
         }
 
         if let Some(ref scope) = self.scope {
-            buffer.put(&b" scope=\""[..]);
+            buffer.extend_from_slice(b" scope=\"");
             utils::put_quoted(&mut buffer, scope);
-            buffer.put_u8(b'"');
+            buffer.extend_from_slice(b"\",");
         }
 
         if let Some(ref error) = self.error {
-            let error_repr = error.as_str();
-            let remaining = buffer.remaining_mut();
-            let required = desc_uri_required + error_repr.len() + 9; // 9 is for `" error=\"\""`
-
-            if remaining < required {
-                buffer.reserve(required);
-            }
-
-            buffer.put(&b" error=\""[..]);
-            utils::put_quoted(&mut buffer, error_repr);
-            buffer.put_u8(b'"')
+            buffer.extend_from_slice(b" error=\"");
+            utils::put_quoted(&mut buffer, error.as_str());
+            buffer.extend_from_slice(b"\",");
         }
 
         if let Some(ref error_description) = self.error_description {
-            buffer.put(&b" error_description=\""[..]);
+            buffer.extend_from_slice(b" error_description=\"");
             utils::put_quoted(&mut buffer, error_description);
-            buffer.put_u8(b'"');
+            buffer.extend_from_slice(b"\",");
         }
 
         if let Some(ref error_uri) = self.error_uri {
-            buffer.put(&b" error_uri=\""[..]);
+            buffer.extend_from_slice(b" error_uri=\"");
             utils::put_quoted(&mut buffer, error_uri);
-            buffer.put_u8(b'"');
+            buffer.extend_from_slice(b"\",");
+        }
+
+        if buffer.last() == Some(&b',') {
+            buffer.truncate(buffer.len() - 1);
         }
 
         buffer.freeze()

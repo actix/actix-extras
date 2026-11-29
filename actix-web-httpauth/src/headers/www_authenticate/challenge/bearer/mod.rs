@@ -14,12 +14,43 @@ mod tests {
     fn to_bytes() {
         let bearer = Bearer::build()
             .error(Error::InvalidToken)
-            .error_description("Subject 8740827c-2e0a-447b-9716-d73042e4039d not found")
+            .error_description("Token expired")
             .finish();
 
         assert_eq!(
-        "Bearer error=\"invalid_token\" error_description=\"Subject 8740827c-2e0a-447b-9716-d73042e4039d not found\"",
-        format!("{bearer}")
-    );
+            bearer.to_string(),
+            "Bearer error=\"invalid_token\", error_description=\"Token expired\"",
+        );
+    }
+
+    #[test]
+    fn bare_bearer_has_no_attributes() {
+        assert_eq!(Bearer::default().to_string(), "Bearer");
+    }
+
+    #[test]
+    fn all_attributes_comma_separated_in_order() {
+        let b = Bearer::build()
+            .realm("example \"api\"")
+            .scope("openid profile email")
+            .error(Error::InsufficientScope)
+            .error_description("more scope required")
+            .error_uri("http://example.org")
+            .finish();
+        assert_eq!(
+            b.to_string(),
+            "Bearer realm=\"example \\\"api\\\"\", scope=\"openid profile email\", \
+             error=\"insufficient_scope\", error_description=\"more scope required\", \
+             error_uri=\"http://example.org\""
+        );
+    }
+
+    #[test]
+    fn header_value_matches_display() {
+        use actix_web::http::header::TryIntoHeaderValue;
+
+        let b = Bearer::build().realm("r").scope("s").finish();
+        let hv = b.clone().try_into_value().unwrap();
+        assert_eq!(hv.to_str().unwrap(), b.to_string());
     }
 }
