@@ -10,41 +10,37 @@ pub use self::{builder::BearerBuilder, challenge::Bearer, errors::Error};
 mod tests {
     use super::*;
 
-    fn render(b: Bearer) -> String {
-        format!("{b}")
-    }
-
     #[test]
     fn to_bytes() {
         let bearer = Bearer::build()
             .error(Error::InvalidToken)
-            .error_description("Subject 8740827c-2e0a-447b-9716-d73042e4039d not found")
+            .error_description("Token expired")
             .finish();
 
         assert_eq!(
-        render(bearer),
-        "Bearer error=\"invalid_token\", error_description=\"Subject 8740827c-2e0a-447b-9716-d73042e4039d not found\"",
+            bearer.to_string(),
+            "Bearer error=\"invalid_token\", error_description=\"Token expired\"",
         );
     }
 
     #[test]
     fn bare_bearer_has_no_attributes() {
-        assert_eq!(render(Bearer::default()), "Bearer");
+        assert_eq!(Bearer::default().to_string(), "Bearer");
     }
 
     #[test]
     fn all_attributes_comma_separated_in_order() {
         let b = Bearer::build()
-            .realm("example")
+            .realm("example \"api\"")
             .scope("openid profile email")
             .error(Error::InsufficientScope)
-            .error_description("need more \"with quoting\"")
+            .error_description("more scope required")
             .error_uri("http://example.org")
             .finish();
         assert_eq!(
-            render(b),
-            "Bearer realm=\"example\", scope=\"openid profile email\", \
-             error=\"insufficient_scope\", error_description=\"need more \\\"with quoting\\\"\", \
+            b.to_string(),
+            "Bearer realm=\"example \\\"api\\\"\", scope=\"openid profile email\", \
+             error=\"insufficient_scope\", error_description=\"more scope required\", \
              error_uri=\"http://example.org\""
         );
     }
@@ -55,6 +51,6 @@ mod tests {
 
         let b = Bearer::build().realm("r").scope("s").finish();
         let hv = b.clone().try_into_value().unwrap();
-        assert_eq!(hv.to_str().unwrap(), render(b));
+        assert_eq!(hv.to_str().unwrap(), b.to_string());
     }
 }
