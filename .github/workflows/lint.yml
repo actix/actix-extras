@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
 
       - name: deny check
-        uses: EmbarkStudios/cargo-deny-action@v2.1.2
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
 
   fmt:
     runs-on: ubuntu-slim
