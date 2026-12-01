@@ -36,13 +36,11 @@ impl Event {
     /// # Ok::<_, russe::EncodeError>(())
     /// ```
     pub fn into_bytestring(self) -> Result<ByteString, EncodeError> {
-        let encoded = match self {
-            Event::Message(message) => encode_message_string(message)?,
-            Event::Comment(comment) => encode_comment_string(&comment),
-            Event::Retry(retry) => encode_retry_string(retry),
-        };
-
-        Ok(encoded.into())
+        match self {
+            Event::Message(message) => encode_message_bytestring(message),
+            Event::Comment(comment) => Ok(encode_comment_bytestring(&comment)),
+            Event::Retry(retry) => Ok(encode_retry_string(retry).into()),
+        }
     }
 
     pub(crate) fn encode_into(self, dst: &mut BytesMut) -> Result<(), EncodeError> {
@@ -96,6 +94,7 @@ fn format_retry_millis_u128(buffer: &mut itoa::Buffer, retry: Duration) -> &str 
 
 const SWAR_LO: u64 = 0x0101_0101_0101_0101;
 const SWAR_7F: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+const SWAR_HI: u64 = 0x8080_8080_8080_8080;
 const SWAR_LF: u64 = SWAR_LO * (b'\n' as u64);
 const SWAR_CR: u64 = SWAR_LO * (b'\r' as u64);
 
@@ -223,7 +222,7 @@ fn encode_retry_bytes(retry: Duration, dst: &mut BytesMut) {
     dst.extend_from_slice(&buf[..end + 2]);
 }
 
-fn encode_comment_string(comment: &str) -> String {
+fn encode_comment_bytestring(comment: &str) -> ByteString {
     let Some(first) = memchr::memchr2(b'\r', b'\n', comment.as_bytes()) else {
         let mut dst = String::with_capacity(comment.len() + 4);
 
@@ -231,20 +230,32 @@ fn encode_comment_string(comment: &str) -> String {
         dst.push_str(comment);
         dst.push_str("\n\n");
 
-        return dst;
+        return dst.into();
     };
 
-    encode_comment_string_multiline(comment, first)
+    encode_comment_bytestring_multiline(comment, first)
 }
 
 #[inline(never)]
-fn encode_comment_string_multiline(comment: &str, first: usize) -> String {
-    let (extra, _, has_cr) = multiline_stats(&comment.as_bytes()[first..], 2);
-    let mut dst = String::with_capacity(comment.len() + 4 + extra);
+fn encode_comment_bytestring_multiline(comment: &str, first: usize) -> ByteString {
+    let bytes = comment.as_bytes();
+    let (extra, line_breaks, has_cr) = multiline_stats(&bytes[first..], 2);
+    let total_len = bytes.len() + 4 + extra;
+
+    if line_breaks >= 8 && bytes.len() <= line_breaks.saturating_mul(128) {
+        let mut out = vec![0u8; total_len];
+
+        write_byte_lines_into::<2>(&mut out, b": ", bytes, first, has_cr);
+
+        return ByteString::try_from(out)
+            .expect("encoded comment from valid UTF-8 must be valid UTF-8");
+    }
+
+    let mut dst = String::with_capacity(total_len);
 
     write_string_lines(&mut dst, ": ", comment, first, has_cr);
 
-    dst
+    dst.into()
 }
 
 fn encode_comment_bytes(comment: &[u8], dst: &mut BytesMut) {
@@ -270,7 +281,7 @@ fn encode_comment_bytes_multiline(comment: &[u8], first: usize, dst: &mut BytesM
     write_byte_lines_into::<2>(&mut dst[old_len..], b": ", comment, first, has_cr);
 }
 
-fn encode_message_string(message: Message) -> Result<String, EncodeError> {
+fn encode_message_bytestring(message: Message) -> Result<ByteString, EncodeError> {
     validate_message(&message)?;
 
     let mut itoa_buf = itoa::Buffer::new();
@@ -298,10 +309,10 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
         dst.push_str(&message.data);
         dst.push_str("\n\n");
 
-        return Ok(dst);
+        return Ok(dst.into());
     };
 
-    Ok(encode_message_string_multiline(
+    Ok(encode_message_bytestring_multiline(
         &message,
         retry_digits,
         header_len,
@@ -310,14 +321,36 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 }
 
 #[inline(never)]
-fn encode_message_string_multiline(
+fn encode_message_bytestring_multiline(
     message: &Message,
     retry_digits: Option<&str>,
     header_len: usize,
     first: usize,
-) -> String {
-    let (extra, _, has_cr) = multiline_stats(&message.data.as_bytes()[first..], 6);
-    let mut dst = String::with_capacity(header_len + message.data.len() + 8 + extra);
+) -> ByteString {
+    let data = message.data.as_bytes();
+    let (extra, line_breaks, has_cr) = multiline_stats(&data[first..], 6);
+    let total_len = header_len + data.len() + 8 + extra;
+
+    if line_breaks >= 8 && data.len() <= line_breaks.saturating_mul(128) {
+        let mut out = vec![0u8; total_len];
+        let pos = if header_len > 0 {
+            write_headers_into_slice(
+                &mut out,
+                message.id.as_deref(),
+                message.event.as_deref(),
+                retry_digits,
+            )
+        } else {
+            0
+        };
+
+        write_byte_lines_into::<6>(&mut out[pos..], b"data: ", data, first, has_cr);
+
+        return ByteString::try_from(out)
+            .expect("encoded message from valid UTF-8 must be valid UTF-8");
+    }
+
+    let mut dst = String::with_capacity(total_len);
 
     if header_len > 0 {
         write_headers_string(
@@ -330,7 +363,7 @@ fn encode_message_string_multiline(
 
     write_string_lines(&mut dst, "data: ", &message.data, first, has_cr);
 
-    dst
+    dst.into()
 }
 
 #[inline]
@@ -581,8 +614,50 @@ fn write_string_lines(
     dst.push_str("\n\n");
 }
 
+/// Finds the first `b'\r'` or `b'\n'` in `bytes`, checking up to 16 bytes inline with SWAR
+/// before falling back to `memchr2`.
+#[inline]
+fn find_eol_fast(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() >= 8 {
+        let w = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let x_lf = w ^ SWAR_LF;
+        let x_cr = w ^ SWAR_CR;
+        let hits =
+            ((x_lf.wrapping_sub(SWAR_LO) & !x_lf) | (x_cr.wrapping_sub(SWAR_LO) & !x_cr)) & SWAR_HI;
+
+        if hits != 0 {
+            return Some((hits.trailing_zeros() >> 3) as usize);
+        }
+
+        if bytes.len() >= 16 {
+            let w = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            let x_lf = w ^ SWAR_LF;
+            let x_cr = w ^ SWAR_CR;
+            let hits = ((x_lf.wrapping_sub(SWAR_LO) & !x_lf)
+                | (x_cr.wrapping_sub(SWAR_LO) & !x_cr))
+                & SWAR_HI;
+
+            if hits != 0 {
+                return Some(8 + (hits.trailing_zeros() >> 3) as usize);
+            }
+
+            return memchr::memchr2(b'\r', b'\n', &bytes[16..]).map(|idx| 16 + idx);
+        }
+
+        return bytes[8..]
+            .iter()
+            .position(|&byte| byte == b'\r' || byte == b'\n')
+            .map(|idx| 8 + idx);
+    }
+
+    bytes
+        .iter()
+        .position(|&byte| byte == b'\r' || byte == b'\n')
+}
+
 /// Prefixes each line of a multiline byte slice, preserves empty lines, converts CRLF/CR to LF,
 /// and appends the trailing blank line.
+#[inline]
 fn write_byte_lines_into<const P: usize>(
     out: &mut [u8],
     prefix: &[u8; P],
@@ -590,47 +665,78 @@ fn write_byte_lines_into<const P: usize>(
     first: usize,
     has_cr: bool,
 ) {
+    if !has_cr {
+        write_byte_lines_lf(out, prefix, bytes, first);
+    } else {
+        write_byte_lines_cr(out, prefix, bytes, first);
+    }
+}
+
+#[inline]
+fn write_byte_lines_lf<const P: usize>(
+    out: &mut [u8],
+    prefix: &[u8; P],
+    bytes: &[u8],
+    first: usize,
+) {
     let mut start = 0;
     let mut idx = first;
     let mut pos = 0;
 
-    if !has_cr {
-        loop {
-            let line = &bytes[start..=idx];
+    loop {
+        let line = &bytes[start..=idx];
 
-            out[pos..pos + P].copy_from_slice(prefix);
-            pos += P;
-            copy_bytes_fast(&mut out[pos..pos + line.len()], line);
-            pos += line.len();
+        out[pos..pos + P].copy_from_slice(prefix);
+        pos += P;
+        copy_bytes_fast(&mut out[pos..pos + line.len()], line);
+        pos += line.len();
 
-            start = idx + 1;
+        start = idx + 1;
 
-            let Some(next) = memchr::memchr(b'\n', &bytes[start..]) else {
-                break;
-            };
+        let Some(next) = memchr::memchr(b'\n', &bytes[start..]) else {
+            break;
+        };
 
-            idx = start + next;
-        }
-    } else {
-        loop {
-            let line = &bytes[start..idx];
+        idx = start + next;
+    }
 
-            out[pos..pos + P].copy_from_slice(prefix);
-            pos += P;
-            copy_bytes_fast(&mut out[pos..pos + line.len()], line);
-            pos += line.len();
-            out[pos] = b'\n';
-            pos += 1;
+    let tail = &bytes[start..];
+    out[pos..pos + P].copy_from_slice(prefix);
+    pos += P;
+    copy_bytes_fast(&mut out[pos..pos + tail.len()], tail);
+    pos += tail.len();
+    out[pos..pos + 2].copy_from_slice(b"\n\n");
+}
 
-            let is_crlf = bytes[idx] == b'\r' && bytes.get(idx + 1) == Some(&b'\n');
-            start = idx + 1 + usize::from(is_crlf);
+#[inline(never)]
+fn write_byte_lines_cr<const P: usize>(
+    out: &mut [u8],
+    prefix: &[u8; P],
+    bytes: &[u8],
+    first: usize,
+) {
+    let mut start = 0;
+    let mut idx = first;
+    let mut pos = 0;
 
-            let Some(next) = memchr::memchr2(b'\r', b'\n', &bytes[start..]) else {
-                break;
-            };
+    loop {
+        let line = &bytes[start..idx];
 
-            idx = start + next;
-        }
+        out[pos..pos + P].copy_from_slice(prefix);
+        pos += P;
+        copy_bytes_fast(&mut out[pos..pos + line.len()], line);
+        pos += line.len();
+        out[pos] = b'\n';
+        pos += 1;
+
+        let is_crlf = bytes[idx] == b'\r' && bytes.get(idx + 1) == Some(&b'\n');
+        start = idx + 1 + usize::from(is_crlf);
+
+        let Some(next) = find_eol_fast(&bytes[start..]) else {
+            break;
+        };
+
+        idx = start + next;
     }
 
     let tail = &bytes[start..];
