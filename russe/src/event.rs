@@ -36,6 +36,18 @@ impl Event {
     /// # Ok::<_, russe::EncodeError>(())
     /// ```
     pub fn into_bytestring(self) -> Result<ByteString, EncodeError> {
+        if let Event::Retry(retry) = self {
+            let mut itoa_buf = itoa::Buffer::new();
+            let digits = format_retry_millis(&mut itoa_buf, retry);
+            let mut dst = String::with_capacity(9 + digits.len());
+
+            dst.push_str("retry: ");
+            dst.push_str(digits);
+            dst.push_str("\n\n");
+
+            return Ok(dst.into());
+        }
+
         let mut dst = String::new();
 
         self.encode_into(&mut dst)?;
@@ -58,12 +70,17 @@ impl Event {
                     return Err(EncodeError::invalid_field_value("event", event, offset));
                 }
 
+                let mut itoa_buf = itoa::Buffer::new();
+                let retry_digits = message
+                    .retry
+                    .map(|retry| format_retry_millis(&mut itoa_buf, retry));
+
                 // Start with the known payload and field lengths.
                 let capacity = message.data.len()
                     + 8
                     + message.id.as_ref().map_or(0, |id| id.len() + 5)
                     + message.event.as_ref().map_or(0, |event| event.len() + 8)
-                    + message.retry.map_or(0, |_| RETRY_CAPACITY);
+                    + retry_digits.map_or(0, |digits| digits.len() + 8);
 
                 // For data larger than 1 KiB, sample 128 bytes for short lines.
                 // Round the reservation so added prefixes use power-of-two growth.
@@ -90,8 +107,10 @@ impl Event {
                     let _ = dst.write_char('\n');
                 }
 
-                if let Some(retry) = message.retry {
-                    encode_retry(dst, retry);
+                if let Some(digits) = retry_digits {
+                    let _ = dst.write_str("retry: ");
+                    let _ = dst.write_str(digits);
+                    let _ = dst.write_char('\n');
                 }
 
                 encode_lines(dst, "data: ", &message.data);
@@ -106,10 +125,7 @@ impl Event {
             }
 
             Event::Retry(retry) => {
-                dst.reserve(RETRY_CAPACITY);
-
-                encode_retry(dst, retry);
-                let _ = dst.write_char('\n');
+                dst.write_retry_event(retry);
             }
         }
 
@@ -117,15 +133,14 @@ impl Event {
     }
 }
 
-// Start with 16 bytes for common retry values; larger values can grow the buffer.
-const RETRY_CAPACITY: usize = 16;
-
 pub(crate) trait EncodeBuffer: Write {
     fn reserve(&mut self, additional: usize);
 
     fn spare_capacity(&self) -> usize;
 
     fn write_lines(&mut self, prefix: &str, text: &str);
+
+    fn write_retry_event(&mut self, retry: Duration);
 }
 
 impl EncodeBuffer for String {
@@ -139,6 +154,16 @@ impl EncodeBuffer for String {
 
     fn write_lines(&mut self, prefix: &str, text: &str) {
         encode_string_lines(self, prefix, text);
+    }
+
+    fn write_retry_event(&mut self, retry: Duration) {
+        let mut itoa_buf = itoa::Buffer::new();
+        let digits = format_retry_millis(&mut itoa_buf, retry);
+
+        self.reserve(9 + digits.len());
+        self.push_str("retry: ");
+        self.push_str(digits);
+        self.push_str("\n\n");
     }
 }
 
@@ -154,14 +179,41 @@ impl EncodeBuffer for BytesMut {
     fn write_lines(&mut self, prefix: &str, text: &str) {
         encode_byte_lines(self, prefix.as_bytes(), text.as_bytes());
     }
+
+    fn write_retry_event(&mut self, retry: Duration) {
+        let mut itoa_buf = itoa::Buffer::new();
+        let digits = format_retry_millis(&mut itoa_buf, retry);
+        let mut buf = [0u8; 32];
+
+        buf[..7].copy_from_slice(b"retry: ");
+
+        let end = 7 + digits.len();
+        buf[7..end].copy_from_slice(digits.as_bytes());
+        buf[end] = b'\n';
+        buf[end + 1] = b'\n';
+
+        self.extend_from_slice(&buf[..end + 2]);
+    }
 }
 
-fn encode_retry(dst: &mut impl Write, retry: Duration) {
-    let mut buffer = itoa::Buffer::new();
+/// Formats retry milliseconds into `buffer`, using `u64` on the fast path.
+#[inline]
+fn format_retry_millis(buffer: &mut itoa::Buffer, retry: Duration) -> &str {
+    if let Some(millis) = retry
+        .as_secs()
+        .checked_mul(1_000)
+        .and_then(|secs_ms| secs_ms.checked_add(u64::from(retry.subsec_millis())))
+    {
+        buffer.format(millis)
+    } else {
+        format_retry_millis_u128(buffer, retry)
+    }
+}
 
-    let _ = dst.write_str("retry: ");
-    let _ = dst.write_str(buffer.format(retry.as_millis()));
-    let _ = dst.write_char('\n');
+#[cold]
+#[inline(never)]
+fn format_retry_millis_u128(buffer: &mut itoa::Buffer, retry: Duration) -> &str {
+    buffer.format(retry.as_millis())
 }
 
 fn encode_lines(dst: &mut impl EncodeBuffer, prefix: &str, text: &str) {
@@ -429,6 +481,24 @@ mod tests {
             };
 
             assert_eq!((*field, *character, *offset), ("id", '\n', expected_offset));
+        }
+    }
+
+    #[test]
+    fn encodes_u64_retry_boundary() {
+        let max_u64_ms = Duration::from_millis(u64::MAX);
+        let over_u64_ms = max_u64_ms + Duration::from_millis(1);
+
+        for (retry, expected) in [
+            (max_u64_ms, "retry: 18446744073709551615\n\n"),
+            (over_u64_ms, "retry: 18446744073709551616\n\n"),
+        ] {
+            let event = Event::Retry(retry);
+            assert_eq!(event.clone().into_bytestring().unwrap(), expected);
+
+            let mut dst = BytesMut::new();
+            event.encode_into(&mut dst).unwrap();
+            assert_eq!(dst.as_ref(), expected.as_bytes());
         }
     }
 }
