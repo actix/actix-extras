@@ -29,7 +29,7 @@ jobs:
           toolchain: nightly
 
       - name: Install cargo-codspeed
-        uses: taiki-e/install-action@v2.90.5
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-codspeed
 
@@ -67,7 +67,7 @@ jobs:
           cache: false
 
       - name: Install cargo-codspeed
-        uses: taiki-e/install-action@v2.90.5
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-codspeed
 
