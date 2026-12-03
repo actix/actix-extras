@@ -1,4 +1,4 @@
-use std::{fmt::Write, time::Duration};
+use std::time::Duration;
 
 use bytes::BytesMut;
 use bytestring::ByteString;
@@ -36,146 +36,188 @@ impl Event {
     /// # Ok::<_, russe::EncodeError>(())
     /// ```
     pub fn into_bytestring(self) -> Result<ByteString, EncodeError> {
-        let mut dst = String::new();
+        let encoded = match self {
+            Event::Message(message) => encode_message_string(message)?,
+            Event::Comment(comment) => encode_comment_string(&comment),
+            Event::Retry(retry) => encode_retry_string(retry),
+        };
 
-        self.encode_into(&mut dst)?;
-
-        Ok(dst.into())
+        Ok(encoded.into())
     }
 
-    pub(crate) fn encode_into(self, dst: &mut impl EncodeBuffer) -> Result<(), EncodeError> {
+    pub(crate) fn encode_into(self, dst: &mut BytesMut) -> Result<(), EncodeError> {
         match self {
-            Event::Message(message) => {
-                if let Some(id) = message.id.as_deref()
-                    && let Some(offset) = memchr::memchr3(b'\0', b'\r', b'\n', id.as_bytes())
-                {
-                    return Err(EncodeError::invalid_field_value("id", id, offset));
-                }
-
-                if let Some(event) = message.event.as_deref()
-                    && let Some(offset) = memchr::memchr2(b'\r', b'\n', event.as_bytes())
-                {
-                    return Err(EncodeError::invalid_field_value("event", event, offset));
-                }
-
-                // Start with the known payload and field lengths.
-                let capacity = message.data.len()
-                    + 8
-                    + message.id.as_ref().map_or(0, |id| id.len() + 5)
-                    + message.event.as_ref().map_or(0, |event| event.len() + 8)
-                    + message.retry.map_or(0, |_| RETRY_CAPACITY);
-
-                // For data larger than 1 KiB, sample 128 bytes for short lines.
-                // Round the reservation so added prefixes use power-of-two growth.
-                let capacity = if message.data.len() > 1024
-                    && dst.spare_capacity() < capacity
-                    && memchr::memchr2(b'\r', b'\n', &message.data.as_bytes()[..128]).is_some()
-                {
-                    capacity.checked_next_power_of_two().unwrap_or(capacity)
-                } else {
-                    capacity
-                };
-
-                dst.reserve(capacity);
-
-                if let Some(id) = message.id {
-                    let _ = dst.write_str("id: ");
-                    let _ = dst.write_str(&id);
-                    let _ = dst.write_char('\n');
-                }
-
-                if let Some(event) = message.event {
-                    let _ = dst.write_str("event: ");
-                    let _ = dst.write_str(&event);
-                    let _ = dst.write_char('\n');
-                }
-
-                if let Some(retry) = message.retry {
-                    encode_retry(dst, retry);
-                }
-
-                encode_lines(dst, "data: ", &message.data);
-                let _ = dst.write_char('\n');
-            }
-
-            Event::Comment(comment) => {
-                dst.reserve(comment.len() + 4);
-
-                encode_lines(dst, ": ", &comment);
-                let _ = dst.write_char('\n');
-            }
-
-            Event::Retry(retry) => {
-                dst.reserve(RETRY_CAPACITY);
-
-                encode_retry(dst, retry);
-                let _ = dst.write_char('\n');
-            }
+            Event::Message(message) => encode_message_bytes(message, dst)?,
+            Event::Comment(comment) => encode_comment_bytes(comment.as_bytes(), dst),
+            Event::Retry(retry) => encode_retry_bytes(retry, dst),
         }
 
         Ok(())
     }
 }
 
+/// Validates `id` and `event` fields before any output bytes are written.
+#[inline]
+fn validate_message(message: &Message) -> Result<(), EncodeError> {
+    if let Some(id) = message.id.as_deref()
+        && let Some(offset) = memchr::memchr3(b'\0', b'\r', b'\n', id.as_bytes())
+    {
+        return Err(EncodeError::invalid_field_value("id", id, offset));
+    }
+
+    if let Some(event) = message.event.as_deref()
+        && let Some(offset) = memchr::memchr2(b'\r', b'\n', event.as_bytes())
+    {
+        return Err(EncodeError::invalid_field_value("event", event, offset));
+    }
+
+    Ok(())
+}
+
 // Start with 16 bytes for common retry values; larger values can grow the buffer.
 const RETRY_CAPACITY: usize = 16;
 
-pub(crate) trait EncodeBuffer: Write {
-    fn reserve(&mut self, additional: usize);
+fn encode_retry_string(retry: Duration) -> String {
+    let mut buffer = itoa::Buffer::new();
+    let digits = buffer.format(retry.as_millis());
+    let mut dst = String::with_capacity(9 + digits.len());
 
-    fn spare_capacity(&self) -> usize;
+    dst.push_str("retry: ");
+    dst.push_str(digits);
+    dst.push_str("\n\n");
 
-    fn write_lines(&mut self, prefix: &str, text: &str);
+    dst
 }
 
-impl EncodeBuffer for String {
-    fn reserve(&mut self, additional: usize) {
-        String::reserve(self, additional);
-    }
-
-    fn spare_capacity(&self) -> usize {
-        self.capacity() - self.len()
-    }
-
-    fn write_lines(&mut self, prefix: &str, text: &str) {
-        encode_string_lines(self, prefix, text);
-    }
-}
-
-impl EncodeBuffer for BytesMut {
-    fn reserve(&mut self, additional: usize) {
-        BytesMut::reserve(self, additional);
-    }
-
-    fn spare_capacity(&self) -> usize {
-        self.capacity() - self.len()
-    }
-
-    fn write_lines(&mut self, prefix: &str, text: &str) {
-        encode_byte_lines(self, prefix.as_bytes(), text.as_bytes());
-    }
-}
-
-fn encode_retry(dst: &mut impl Write, retry: Duration) {
+fn encode_retry_bytes(retry: Duration, dst: &mut BytesMut) {
     let mut buffer = itoa::Buffer::new();
 
-    let _ = dst.write_str("retry: ");
-    let _ = dst.write_str(buffer.format(retry.as_millis()));
-    let _ = dst.write_char('\n');
+    dst.reserve(RETRY_CAPACITY);
+    dst.extend_from_slice(b"retry: ");
+    dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
+    dst.extend_from_slice(b"\n\n");
 }
 
-fn encode_lines(dst: &mut impl EncodeBuffer, prefix: &str, text: &str) {
-    dst.write_lines(prefix, text);
+fn encode_comment_string(comment: &str) -> String {
+    let mut dst = String::with_capacity(comment.len() + 4);
+
+    encode_string_lines(&mut dst, ": ", comment);
+
+    dst
 }
 
-/// Prefixes each line, preserves empty lines, and converts CRLF and CR to LF.
+fn encode_comment_bytes(comment: &[u8], dst: &mut BytesMut) {
+    dst.reserve(comment.len() + 4);
+    encode_byte_lines(dst, b": ", comment);
+}
+
+fn encode_message_string(message: Message) -> Result<String, EncodeError> {
+    validate_message(&message)?;
+
+    let header_len = message.id.as_ref().map_or(0, |id| id.len() + 5)
+        + message.event.as_ref().map_or(0, |event| event.len() + 8)
+        + message.retry.map_or(0, |_| RETRY_CAPACITY);
+
+    let base_capacity = header_len + message.data.len() + 8;
+
+    // For data larger than 1 KiB, sample 128 bytes for short lines.
+    // Round the reservation so added prefixes use power-of-two growth.
+    let capacity = if message.data.len() > 1024
+        && memchr::memchr2(b'\r', b'\n', &message.data.as_bytes()[..128]).is_some()
+    {
+        base_capacity
+            .checked_next_power_of_two()
+            .unwrap_or(base_capacity)
+    } else {
+        base_capacity
+    };
+
+    let mut dst = String::with_capacity(capacity);
+
+    if let Some(id) = message.id.as_deref() {
+        dst.push_str("id: ");
+        dst.push_str(id);
+        dst.push('\n');
+    }
+
+    if let Some(event) = message.event.as_deref() {
+        dst.push_str("event: ");
+        dst.push_str(event);
+        dst.push('\n');
+    }
+
+    if let Some(retry) = message.retry {
+        let mut buffer = itoa::Buffer::new();
+
+        dst.push_str("retry: ");
+        dst.push_str(buffer.format(retry.as_millis()));
+        dst.push('\n');
+    }
+
+    encode_string_lines(&mut dst, "data: ", &message.data);
+
+    Ok(dst)
+}
+
+fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), EncodeError> {
+    validate_message(&message)?;
+
+    let header_len = message.id.as_ref().map_or(0, |id| id.len() + 5)
+        + message.event.as_ref().map_or(0, |event| event.len() + 8)
+        + message.retry.map_or(0, |_| RETRY_CAPACITY);
+
+    let data = message.data.as_bytes();
+    let base_capacity = header_len + data.len() + 8;
+
+    // For data larger than 1 KiB, sample 128 bytes for short lines.
+    // Round the reservation so added prefixes use power-of-two growth.
+    let capacity = if data.len() > 1024
+        && dst.capacity() - dst.len() < base_capacity
+        && memchr::memchr2(b'\r', b'\n', &data[..128]).is_some()
+    {
+        base_capacity
+            .checked_next_power_of_two()
+            .unwrap_or(base_capacity)
+    } else {
+        base_capacity
+    };
+
+    dst.reserve(capacity);
+
+    if let Some(id) = message.id.as_deref() {
+        dst.extend_from_slice(b"id: ");
+        dst.extend_from_slice(id.as_bytes());
+        dst.extend_from_slice(b"\n");
+    }
+
+    if let Some(event) = message.event.as_deref() {
+        dst.extend_from_slice(b"event: ");
+        dst.extend_from_slice(event.as_bytes());
+        dst.extend_from_slice(b"\n");
+    }
+
+    if let Some(retry) = message.retry {
+        let mut buffer = itoa::Buffer::new();
+
+        dst.extend_from_slice(b"retry: ");
+        dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
+        dst.extend_from_slice(b"\n");
+    }
+
+    encode_byte_lines(dst, b"data: ", data);
+
+    Ok(())
+}
+
+/// Prefixes each line, preserves empty lines, converts CRLF and CR to LF, and ends with a blank
+/// line.
 fn encode_string_lines(dst: &mut String, prefix: &str, mut text: &str) {
     loop {
         dst.push_str(prefix);
 
         let Some(idx) = memchr::memchr2(b'\r', b'\n', text.as_bytes()) else {
             dst.push_str(text);
-            dst.push('\n');
+            dst.push_str("\n\n");
 
             break;
         };
@@ -198,7 +240,8 @@ fn encode_string_lines(dst: &mut String, prefix: &str, mut text: &str) {
     }
 }
 
-/// Prefixes each line, preserves empty lines, and converts CRLF and CR to LF.
+/// Prefixes each line, preserves empty lines, converts CRLF and CR to LF, and ends with a blank
+/// line.
 fn encode_byte_lines(dst: &mut BytesMut, prefix: &[u8], bytes: &[u8]) {
     let mut start = 0;
 
@@ -228,7 +271,7 @@ fn encode_byte_lines(dst: &mut BytesMut, prefix: &[u8], bytes: &[u8]) {
 
     dst.extend_from_slice(prefix);
     dst.extend_from_slice(&bytes[start..]);
-    dst.extend_from_slice(b"\n");
+    dst.extend_from_slice(b"\n\n");
 }
 
 #[cfg(test)]
