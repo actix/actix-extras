@@ -98,6 +98,25 @@ fn encode_retry_bytes(retry: Duration, dst: &mut BytesMut) {
     dst.extend_from_slice(b"\n\n");
 }
 
+#[cold]
+#[inline(never)]
+fn write_retry_header_string(dst: &mut String, retry: Duration) {
+    let mut buffer = itoa::Buffer::new();
+
+    dst.push_str("retry: ");
+    dst.push_str(buffer.format(retry.as_millis()));
+    dst.push('\n');
+}
+
+#[cold]
+#[inline(never)]
+fn write_retry_header_bytes(dst: &mut BytesMut, retry: Duration, wrote: bool) {
+    let mut buffer = itoa::Buffer::new();
+
+    dst.extend_from_slice(if wrote { b"\nretry: " } else { b"retry: " });
+    dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
+}
+
 fn encode_comment_string(comment: &str) -> String {
     let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', comment.as_bytes()) else {
         let mut dst = String::with_capacity(comment.len() + 4);
@@ -156,24 +175,13 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
     let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', message.data.as_bytes()) else {
         let mut dst = String::with_capacity(base_capacity);
 
-        if let Some(id) = message.id.as_deref() {
-            dst.push_str("id: ");
-            dst.push_str(id);
-            dst.push('\n');
-        }
-
-        if let Some(event) = message.event.as_deref() {
-            dst.push_str("event: ");
-            dst.push_str(event);
-            dst.push('\n');
-        }
-
-        if let Some(retry) = message.retry {
-            let mut buffer = itoa::Buffer::new();
-
-            dst.push_str("retry: ");
-            dst.push_str(buffer.format(retry.as_millis()));
-            dst.push('\n');
+        if header_len > 0 {
+            write_headers_string(
+                &mut dst,
+                message.id.as_deref(),
+                message.event.as_deref(),
+                message.retry,
+            );
         }
 
         dst.push_str("data: ");
@@ -185,6 +193,7 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 
     Ok(encode_message_string_multiline(
         &message,
+        header_len,
         base_capacity,
         first_line_ending_idx,
     ))
@@ -193,6 +202,7 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 #[inline(never)]
 fn encode_message_string_multiline(
     message: &Message,
+    header_len: usize,
     base_capacity: usize,
     first_line_ending_idx: usize,
 ) -> String {
@@ -206,29 +216,42 @@ fn encode_message_string_multiline(
 
     let mut dst = String::with_capacity(capacity);
 
-    if let Some(id) = message.id.as_deref() {
-        dst.push_str("id: ");
-        dst.push_str(id);
-        dst.push('\n');
-    }
-
-    if let Some(event) = message.event.as_deref() {
-        dst.push_str("event: ");
-        dst.push_str(event);
-        dst.push('\n');
-    }
-
-    if let Some(retry) = message.retry {
-        let mut buffer = itoa::Buffer::new();
-
-        dst.push_str("retry: ");
-        dst.push_str(buffer.format(retry.as_millis()));
-        dst.push('\n');
+    if header_len > 0 {
+        write_headers_string(
+            &mut dst,
+            message.id.as_deref(),
+            message.event.as_deref(),
+            message.retry,
+        );
     }
 
     encode_string_lines(&mut dst, "data: ", &message.data, first_line_ending_idx);
 
     dst
+}
+
+#[inline]
+fn write_headers_string(
+    dst: &mut String,
+    id: Option<&str>,
+    event: Option<&str>,
+    retry: Option<Duration>,
+) {
+    if let Some(id) = id {
+        dst.push_str("id: ");
+        dst.push_str(id);
+        dst.push('\n');
+    }
+
+    if let Some(event) = event {
+        dst.push_str("event: ");
+        dst.push_str(event);
+        dst.push('\n');
+    }
+
+    if let Some(retry) = retry {
+        write_retry_header_string(dst, retry);
+    }
 }
 
 fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), EncodeError> {
@@ -244,34 +267,31 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
     let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', data) else {
         dst.reserve(base_capacity);
 
-        if let Some(id) = message.id.as_deref() {
-            dst.extend_from_slice(b"id: ");
-            dst.extend_from_slice(id.as_bytes());
-            dst.extend_from_slice(b"\n");
+        if header_len > 0 {
+            write_headers_bytes_coalesced(
+                dst,
+                message.id.as_deref(),
+                message.event.as_deref(),
+                message.retry,
+            );
+            dst.extend_from_slice(b"\ndata: ");
+        } else {
+            dst.extend_from_slice(b"data: ");
         }
 
-        if let Some(event) = message.event.as_deref() {
-            dst.extend_from_slice(b"event: ");
-            dst.extend_from_slice(event.as_bytes());
-            dst.extend_from_slice(b"\n");
-        }
-
-        if let Some(retry) = message.retry {
-            let mut buffer = itoa::Buffer::new();
-
-            dst.extend_from_slice(b"retry: ");
-            dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
-            dst.extend_from_slice(b"\n");
-        }
-
-        dst.extend_from_slice(b"data: ");
         dst.extend_from_slice(data);
         dst.extend_from_slice(b"\n\n");
 
         return Ok(());
     };
 
-    encode_message_bytes_multiline(&message, base_capacity, first_line_ending_idx, dst);
+    encode_message_bytes_multiline(
+        &message,
+        header_len,
+        base_capacity,
+        first_line_ending_idx,
+        dst,
+    );
 
     Ok(())
 }
@@ -279,6 +299,7 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
 #[inline(never)]
 fn encode_message_bytes_multiline(
     message: &Message,
+    header_len: usize,
     base_capacity: usize,
     first_line_ending_idx: usize,
     dst: &mut BytesMut,
@@ -297,27 +318,44 @@ fn encode_message_bytes_multiline(
 
     dst.reserve(capacity);
 
-    if let Some(id) = message.id.as_deref() {
-        dst.extend_from_slice(b"id: ");
-        dst.extend_from_slice(id.as_bytes());
-        dst.extend_from_slice(b"\n");
-    }
-
-    if let Some(event) = message.event.as_deref() {
-        dst.extend_from_slice(b"event: ");
-        dst.extend_from_slice(event.as_bytes());
-        dst.extend_from_slice(b"\n");
-    }
-
-    if let Some(retry) = message.retry {
-        let mut buffer = itoa::Buffer::new();
-
-        dst.extend_from_slice(b"retry: ");
-        dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
+    if header_len > 0 {
+        write_headers_bytes_coalesced(
+            dst,
+            message.id.as_deref(),
+            message.event.as_deref(),
+            message.retry,
+        );
         dst.extend_from_slice(b"\n");
     }
 
     encode_byte_lines(dst, b"data: ", data, first_line_ending_idx);
+}
+
+/// Writes present message headers without a trailing LF so the caller can append the separator.
+#[inline]
+fn write_headers_bytes_coalesced(
+    dst: &mut BytesMut,
+    id: Option<&str>,
+    event: Option<&str>,
+    retry: Option<Duration>,
+) {
+    let mut wrote = false;
+
+    if let Some(id) = id {
+        dst.extend_from_slice(b"id: ");
+        dst.extend_from_slice(id.as_bytes());
+        wrote = true;
+    }
+
+    if let Some(event) = event {
+        dst.extend_from_slice(if wrote { b"\nevent: " } else { b"event: " });
+        dst.extend_from_slice(event.as_bytes());
+        wrote = true;
+    }
+
+    if let Some(retry) = retry {
+        write_retry_header_bytes(dst, retry, wrote);
+    }
 }
 
 /// Prefixes each line, preserves empty lines, converts CRLF and CR to LF, and ends with a blank
