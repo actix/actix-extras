@@ -6,17 +6,39 @@ use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16, u8x64};
 
 use crate::{EncodeError, Message};
 
-/// An SSE event.
+/// An SSE event, either a message or a comment.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Message event.
+    ///
+    /// Messages typically contain the data field but are allowed to be metadata-only. Metadata
+    /// fields, since they are single-line fields, override ones which arrived earlier.
+    ///
+    /// Sample message events on the wire:
+    ///
+    /// ```plain
+    /// data: {"hello": "world"}
+    ///
+    /// id: 123
+    /// event: update-dom
+    /// data: <div>Hello, World!</div>
+    ///
+    /// id: b17a9a6f-f347-48ea-a4ae-4d42ca53bba3
+    /// retry: 8000
+    /// ```
     Message(Message),
 
     /// Comment event.
+    ///
+    /// Sample comment events on the wire:
+    ///
+    /// ```plain
+    /// : keep-alive
+    ///
+    /// : This is a
+    /// : multi-line comment.
+    /// ```
     Comment(ByteString),
-
-    /// Retry recommendation event.
-    Retry(Duration),
 }
 
 impl Event {
@@ -41,7 +63,6 @@ impl Event {
         let encoded = match self {
             Event::Message(message) => encode_message_string(message)?,
             Event::Comment(comment) => encode_comment_string(&comment),
-            Event::Retry(retry) => encode_retry_string(retry),
         };
 
         Ok(encoded.into())
@@ -52,7 +73,6 @@ impl Event {
         match self {
             Event::Message(message) => encode_message_bytes(message, dst)?,
             Event::Comment(comment) => encode_comment_bytes(comment.as_bytes(), dst),
-            Event::Retry(retry) => encode_retry_bytes(retry, dst),
         }
 
         Ok(())
@@ -212,27 +232,6 @@ fn count_crlf_simd<S: Simd>(simd: S, rest: &[u8]) -> usize {
 // Start with 16 bytes for common retry values; larger values can grow the buffer.
 const RETRY_CAPACITY: usize = 16;
 
-fn encode_retry_string(retry: Duration) -> String {
-    let mut buffer = itoa::Buffer::new();
-    let digits = buffer.format(retry.as_millis());
-    let mut dst = String::with_capacity(9 + digits.len());
-
-    dst.push_str("retry: ");
-    dst.push_str(digits);
-    dst.push_str("\n\n");
-
-    dst
-}
-
-fn encode_retry_bytes(retry: Duration, dst: &mut BytesMut) {
-    let mut buffer = itoa::Buffer::new();
-
-    dst.reserve(RETRY_CAPACITY);
-    dst.extend_from_slice(b"retry: ");
-    dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
-    dst.extend_from_slice(b"\n\n");
-}
-
 #[cold]
 #[inline(never)]
 fn write_retry_header_string(dst: &mut String, retry: Duration) {
@@ -308,6 +307,36 @@ fn encode_comment_bytes_multiline(
     );
 }
 
+#[cold]
+#[inline(never)]
+fn encode_message_string_no_data(message: &Message, header_len: usize) -> String {
+    if message.id.is_none() && message.event.is_none() {
+        let Some(retry) = message.retry else {
+            return String::from("\n\n");
+        };
+
+        let mut buffer = itoa::Buffer::new();
+        let digits = buffer.format(retry.as_millis());
+        let mut dst = String::with_capacity(9 + digits.len());
+        dst.push_str("retry: ");
+        dst.push_str(digits);
+        dst.push_str("\n\n");
+        return dst;
+    }
+
+    let mut dst = String::with_capacity(header_len + 1);
+
+    write_headers_string(
+        &mut dst,
+        message.id.as_deref(),
+        message.event.as_deref(),
+        message.retry,
+    );
+    dst.push('\n');
+
+    dst
+}
+
 fn encode_message_string(message: Message) -> Result<String, EncodeError> {
     validate_message(&message)?;
 
@@ -315,9 +344,12 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
 
-    let base_capacity = header_len + message.data.len() + 8;
+    let Some(data) = message.data.as_deref() else {
+        return Ok(encode_message_string_no_data(&message, header_len));
+    };
+    let base_capacity = header_len + data.len() + 8;
 
-    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', message.data.as_bytes()) else {
+    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', data.as_bytes()) else {
         let mut dst = String::with_capacity(base_capacity);
 
         if header_len > 0 {
@@ -330,7 +362,7 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
         }
 
         dst.push_str("data: ");
-        dst.push_str(&message.data);
+        dst.push_str(data);
         dst.push_str("\n\n");
 
         return Ok(dst);
@@ -338,6 +370,7 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 
     Ok(encode_message_string_multiline(
         &message,
+        data,
         header_len,
         base_capacity,
         first_line_ending_idx,
@@ -347,11 +380,12 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 #[inline(never)]
 fn encode_message_string_multiline(
     message: &Message,
+    data: &str,
     header_len: usize,
     base_capacity: usize,
     first_line_ending_idx: usize,
 ) -> String {
-    let capacity = if message.data.len() > 1024 && first_line_ending_idx < 128 {
+    let capacity = if data.len() > 1024 && first_line_ending_idx < 128 {
         base_capacity
             .checked_next_power_of_two()
             .unwrap_or(base_capacity)
@@ -370,7 +404,7 @@ fn encode_message_string_multiline(
         );
     }
 
-    encode_string_lines(&mut dst, "data: ", &message.data, first_line_ending_idx);
+    encode_string_lines(&mut dst, "data: ", data, first_line_ending_idx);
 
     dst
 }
@@ -399,6 +433,31 @@ fn write_headers_string(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn encode_message_bytes_no_data(message: &Message, header_len: usize, dst: &mut BytesMut) {
+    if message.id.is_none() && message.event.is_none() {
+        if let Some(retry) = message.retry {
+            let mut buffer = itoa::Buffer::new();
+            let digits = buffer.format(retry.as_millis());
+            dst.reserve(9 + digits.len());
+            dst.extend_from_slice(b"retry: ");
+            dst.extend_from_slice(digits.as_bytes());
+        }
+        dst.extend_from_slice(b"\n\n");
+        return;
+    }
+
+    dst.reserve(header_len + 2);
+    write_headers_bytes_coalesced(
+        dst,
+        message.id.as_deref(),
+        message.event.as_deref(),
+        message.retry,
+    );
+    dst.extend_from_slice(b"\n\n");
+}
+
 fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), EncodeError> {
     validate_message(&message)?;
 
@@ -406,7 +465,11 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
 
-    let data = message.data.as_bytes();
+    let Some(data) = message.data.as_deref() else {
+        encode_message_bytes_no_data(&message, header_len, dst);
+        return Ok(());
+    };
+    let data = data.as_bytes();
     let base_capacity = header_len + data.len() + 8;
 
     let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', data) else {
@@ -430,7 +493,7 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
         return Ok(());
     };
 
-    encode_message_bytes_multiline(&message, first_line_ending_idx, dst);
+    encode_message_bytes_multiline(&message, data, first_line_ending_idx, dst);
 
     Ok(())
 }
@@ -480,6 +543,7 @@ fn write_headers_into_slice(
 #[inline(never)]
 fn encode_message_bytes_multiline(
     message: &Message,
+    data: &[u8],
     first_line_ending_idx: usize,
     dst: &mut BytesMut,
 ) {
@@ -492,7 +556,6 @@ fn encode_message_bytes_multiline(
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + retry_digits.map_or(0, |digits| digits.len() + 8);
 
-    let data = message.data.as_bytes();
     let (extra, has_cr) = multiline_stats(&data[first_line_ending_idx..], 6);
     let total_len = header_len + data.len() + 8 + extra;
     let old_len = dst.len();
@@ -521,7 +584,7 @@ fn encode_message_bytes_multiline(
 }
 
 /// Writes present message headers without a trailing LF so the caller can append the separator.
-#[inline]
+#[inline(always)]
 fn write_headers_bytes_coalesced(
     dst: &mut BytesMut,
     id: Option<&str>,
@@ -674,7 +737,7 @@ mod tests {
         let cases = [
             (
                 Event::Message(Message {
-                    data: "café\r\n世界".into(),
+                    data: Some("café\r\n世界".into()),
                     event: Some("update".into()),
                     id: Some("42".into()),
                     retry: None,
@@ -682,7 +745,13 @@ mod tests {
                 "id: 42\nevent: update\ndata: café\r\ndata: 世界\n\n",
             ),
             (Event::Comment("keep-alive".into()), ": keep-alive\n\n"),
-            (Event::Retry(Duration::from_millis(1500)), "retry: 1500\n\n"),
+            (
+                Event::Message(Message {
+                    retry: Some(Duration::from_millis(1500)),
+                    ..Message::default()
+                }),
+                "retry: 1500\n\n",
+            ),
         ];
 
         for (event, expected) in cases {
@@ -721,19 +790,23 @@ mod tests {
     }
 
     #[test]
-    fn encodes_maximum_retry_in_messages_and_retry_events() {
-        for event in [
-            Event::Retry(Duration::MAX),
-            Event::Message(Message {
-                retry: Some(Duration::MAX),
-                ..Message::data("")
-            }),
+    fn encodes_maximum_retry_with_and_without_data() {
+        for (event, expected) in [
+            (
+                Event::Message(Message {
+                    retry: Some(Duration::MAX),
+                    ..Message::default()
+                }),
+                "retry: 18446744073709551615999\n\n",
+            ),
+            (
+                Event::Message(Message {
+                    retry: Some(Duration::MAX),
+                    ..Message::data("")
+                }),
+                "retry: 18446744073709551615999\ndata: \n\n",
+            ),
         ] {
-            let expected = match event {
-                Event::Retry(_) => "retry: 18446744073709551615999\n\n",
-                _ => "retry: 18446744073709551615999\ndata: \n\n",
-            };
-
             assert_eq!(event.into_bytestring().unwrap(), expected);
         }
     }
@@ -744,7 +817,12 @@ mod tests {
             let retry = Duration::from_millis(millis);
 
             assert_eq!(
-                Event::Retry(retry).into_bytestring().unwrap(),
+                Event::Message(Message {
+                    retry: Some(retry),
+                    ..Message::default()
+                })
+                .into_bytestring()
+                .unwrap(),
                 format!("retry: {millis}\n\n"),
             );
 
@@ -784,7 +862,7 @@ mod tests {
     fn rejects_invalid_message_fields() {
         for (id, event) in [(Some("bad\0id"), None), (None, Some("bad\nevent"))] {
             let message = Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: event.map(Into::into),
                 id: id.map(Into::into),
                 retry: None,
@@ -821,7 +899,7 @@ mod tests {
             ),
         ] {
             let message = Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: event.map(Into::into),
                 id: id.map(Into::into),
                 retry: None,
@@ -846,7 +924,7 @@ mod tests {
             (format!("{}\n", "é".repeat(100)), 200),
         ] {
             let message = Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 id: Some(id.into()),
                 retry: None,

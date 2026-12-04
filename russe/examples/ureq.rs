@@ -19,8 +19,10 @@ fn main() -> eyre::Result<()> {
 
     let reader = thread::spawn(move || -> Result<(), russe::DecodeError> {
         for event in events {
-            if let Event::Message(msg) = event? {
-                println!("{}", msg.data);
+            if let Event::Message(msg) = event?
+                && let Some(data) = msg.data
+            {
+                println!("{data}");
             }
         }
 
