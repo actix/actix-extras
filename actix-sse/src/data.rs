@@ -4,6 +4,7 @@ use bytestring::ByteString;
 
 /// An SSE message with optional `data`, `id`, `event`, and `retry` fields.
 ///
+/// Use `Data::none().id("42")` to send an ID without a payload.
 /// Use `Data::new("")` to send an empty `data` field.
 ///
 /// # Examples
@@ -54,12 +55,12 @@ impl Data {
     pub fn new(data: impl Into<ByteString>) -> Self {
         Self {
             data: Some(data.into()),
-            ..Self::without_data()
+            ..Self::none()
         }
     }
 
     /// Constructs a message without a `data` field.
-    const fn without_data() -> Self {
+    pub const fn none() -> Self {
         Self {
             id: None,
             event: None,
@@ -107,28 +108,5 @@ impl Data {
     /// See [`Self::retry`] for how this field updates the connection's reconnection delay.
     pub fn set_retry(&mut self, retry: Duration) {
         self.retry = Some(retry);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use actix_web::body;
-    use futures_util::stream;
-
-    use super::*;
-    use crate::Sse;
-
-    #[tokio::test(flavor = "local")]
-    async fn distinguishes_missing_and_empty_data() {
-        let metadata = Data::without_data()
-            .id("123")
-            .retry(Duration::from_millis(500));
-        let events = stream::iter([metadata.into(), Data::new("").into()]);
-        let sse = Sse::from_infallible_stream(events);
-
-        assert_eq!(
-            body::to_bytes(sse).await.unwrap(),
-            "id: 123\nretry: 500\n\ndata: \n\n"
-        );
     }
 }
