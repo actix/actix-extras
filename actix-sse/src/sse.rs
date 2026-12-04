@@ -205,6 +205,18 @@ mod tests {
     }
 
     #[tokio::test(flavor = "local")]
+    async fn distinguishes_missing_and_empty_data() {
+        let metadata = Data::default().id("123").retry(Duration::from_millis(500));
+        let events = stream::iter([metadata.into(), Data::new("").into()]);
+        let sse = Sse::from_infallible_stream(events);
+
+        assert_eq!(
+            body::to_bytes(sse).await.unwrap(),
+            "id: 123\nretry: 500\n\ndata: \n\n"
+        );
+    }
+
+    #[tokio::test(flavor = "local")]
     async fn message_retry_is_omitted_by_default() {
         let events = stream::iter([
             Data::new("payload").into(),

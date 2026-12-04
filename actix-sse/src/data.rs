@@ -2,8 +2,10 @@ use std::time::Duration;
 
 use bytestring::ByteString;
 
-/// Server-sent events data message containing a `data` field and optional `id`, `event`, and `retry`
-/// fields.
+/// An SSE message with optional `data`, `id`, `event`, and `retry` fields.
+///
+/// Use `Data::default().id("42")` to send an ID without a payload.
+/// Use `Data::new("")` to send an empty `data` field.
 ///
 /// # Examples
 /// ```
@@ -34,12 +36,12 @@ use bytestring::ByteString;
 /// # }; test();
 /// ```
 #[must_use]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Data {
     pub(crate) id: Option<ByteString>,
     pub(crate) event: Option<ByteString>,
     pub(crate) retry: Option<Duration>,
-    pub(crate) data: ByteString,
+    pub(crate) data: Option<ByteString>,
 }
 
 impl Data {
@@ -52,16 +54,14 @@ impl Data {
     /// ```
     pub fn new(data: impl Into<ByteString>) -> Self {
         Self {
-            id: None,
-            event: None,
-            retry: None,
-            data: data.into(),
+            data: Some(data.into()),
+            ..Self::default()
         }
     }
 
     /// Sets `data` field.
     pub fn set_data(&mut self, data: impl Into<ByteString>) {
-        self.data = data.into();
+        self.data = Some(data.into());
     }
 
     /// Sets `id` field, returning a new data message.
