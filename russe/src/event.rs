@@ -295,8 +295,18 @@ fn encode_comment_bytes_multiline(
 #[cold]
 #[inline(never)]
 fn encode_message_string_no_data(message: &Message, header_len: usize) -> String {
-    if header_len == 0 {
-        return String::from("\n\n");
+    if message.id.is_none() && message.event.is_none() {
+        let Some(retry) = message.retry else {
+            return String::from("\n\n");
+        };
+
+        let mut buffer = itoa::Buffer::new();
+        let digits = buffer.format(retry.as_millis());
+        let mut dst = String::with_capacity(9 + digits.len());
+        dst.push_str("retry: ");
+        dst.push_str(digits);
+        dst.push_str("\n\n");
+        return dst;
     }
 
     let mut dst = String::with_capacity(header_len + 1);
@@ -411,6 +421,18 @@ fn write_headers_string(
 #[cold]
 #[inline(never)]
 fn encode_message_bytes_no_data(message: &Message, header_len: usize, dst: &mut BytesMut) {
+    if message.id.is_none() && message.event.is_none() {
+        if let Some(retry) = message.retry {
+            let mut buffer = itoa::Buffer::new();
+            let digits = buffer.format(retry.as_millis());
+            dst.reserve(9 + digits.len());
+            dst.extend_from_slice(b"retry: ");
+            dst.extend_from_slice(digits.as_bytes());
+        }
+        dst.extend_from_slice(b"\n\n");
+        return;
+    }
+
     dst.reserve(header_len + 2);
     write_headers_bytes_coalesced(
         dst,
