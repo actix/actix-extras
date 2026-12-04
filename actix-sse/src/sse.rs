@@ -129,7 +129,7 @@ where
         if let Some(retry) = this.retry_interval.take() {
             cx.waker().wake_by_ref();
             return Poll::Ready(Some(
-                russe::Event::Retry(retry)
+                russe::Event::retry(retry)
                     .into_bytestring()
                     .map(ByteString::into_bytes)
                     .map_err(Into::into),

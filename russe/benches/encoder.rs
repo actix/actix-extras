@@ -92,7 +92,7 @@ fn encode_into_bytestring_comment(b: Bencher<'_, '_>) {
 fn encode_into_bytestring_retry(b: Bencher<'_, '_>) {
     bench_event(
         b,
-        Event::Retry(Duration::from_millis(1500)),
+        Event::retry(Duration::from_millis(1500)),
         "retry: 1500\n\n",
     );
 }
@@ -179,7 +179,7 @@ fn encode_codec_multiline_message_reused_buffer(b: Bencher<'_, '_>, (lines, kind
 
 #[divan::bench(args = [0, 1500, u64::MAX], sample_size = 64)]
 fn encode_codec_retry_reused_buffer(b: Bencher<'_, '_>, millis: u64) {
-    let event = Event::Retry(Duration::from_millis(millis));
+    let event = Event::retry(Duration::from_millis(millis));
     let expected = format!("retry: {millis}\n\n");
     let mut output = BytesMut::with_capacity(expected.len());
     let mut encoder = Encoder::default();

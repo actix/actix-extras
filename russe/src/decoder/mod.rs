@@ -18,7 +18,7 @@ const MIN_SHARED_PAYLOAD_SIZE: usize = 1024;
 /// SSE decoder.
 ///
 /// Comment lines within a frame are combined into one [`Event::Comment`] and emitted before its
-/// message or retry event, regardless of their position. Decoding and re-encoding can therefore
+/// message, regardless of their position. Decoding and re-encoding can therefore
 /// produce different bytes.
 ///
 /// If you call the codec directly, keep unread bytes in the buffer and append new bytes to them.
@@ -278,7 +278,7 @@ impl tokio_util::codec::Decoder for Decoder {
                             src.advance(consumed);
 
                             if let Some(delay) = retry {
-                                return Ok(Some(Event::Retry(delay)));
+                                return Ok(Some(Event::retry(delay)));
                             }
 
                             continue;
@@ -451,7 +451,11 @@ impl Decoder {
             }
         };
 
-        let event = if data.is_some() || parsed.id.is_some() || parsed.event.is_some() {
+        let event = if data.is_some()
+            || parsed.id.is_some()
+            || parsed.event.is_some()
+            || parsed.retry.is_some()
+        {
             Some(Event::Message(Message {
                 data,
                 event: parsed.event,
@@ -459,7 +463,7 @@ impl Decoder {
                 id: parsed.id,
             }))
         } else {
-            parsed.retry.map(Event::Retry)
+            None
         };
 
         if let Some(comment) = comment {
@@ -672,7 +676,7 @@ mod tests {
                 events,
                 [
                     Event::Comment(comment.into()),
-                    Event::Retry(Duration::from_millis(42)),
+                    Event::retry(Duration::from_millis(42)),
                     Event::Message(Message::data("next"))
                 ]
             );
@@ -1639,7 +1643,15 @@ mod tests {
         let mut event_stream = pin!(event_stream);
 
         let ev = event_stream.next().await.unwrap().unwrap();
-        assert_eq!(Event::Retry(Duration::from_millis(444)), ev);
+        assert_eq!(
+            ev,
+            Event::Message(Message {
+                data: None,
+                event: None,
+                id: None,
+                retry: Some(Duration::from_millis(444))
+            })
+        );
 
         let ev = event_stream.next().await.unwrap().unwrap();
         assert_eq!(
@@ -1733,15 +1745,15 @@ mod tests {
         for (input, expected) in [
             (
                 "retry: 42\n\n",
-                Some(Event::Retry(Duration::from_millis(42))),
+                Some(Event::retry(Duration::from_millis(42))),
             ),
             (
                 "retry:42\r\n\r\n",
-                Some(Event::Retry(Duration::from_millis(42))),
+                Some(Event::retry(Duration::from_millis(42))),
             ),
             (
                 "retry: 18446744073709551616\n\n",
-                Some(Event::Retry(Duration::new(
+                Some(Event::retry(Duration::new(
                     18_446_744_073_709_551,
                     616_000_000,
                 ))),
@@ -2039,7 +2051,7 @@ mod tests {
             ),
             (
                 "id: a\0b\nretry: 500\n\n",
-                vec![Event::Retry(Duration::from_millis(500))],
+                vec![Event::retry(Duration::from_millis(500))],
             ),
             (
                 "id: a\0b\nretry: invalid\n\ndata: next\n\n",
@@ -2047,7 +2059,7 @@ mod tests {
             ),
             (
                 "retry: 500\nretry: invalid\n\n",
-                vec![Event::Retry(Duration::from_millis(500))],
+                vec![Event::retry(Duration::from_millis(500))],
             ),
             (
                 "retry: invalid\nretry: bad\n\ndata: next\n\n",

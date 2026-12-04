@@ -37,9 +37,7 @@ async fn main() -> Result<(), ManagerError> {
                 }
             }
 
-            Ok(_) => {
-                // ignore comments & retry frames
-            }
+            Ok(Event::Comment(_)) => {}
 
             Err(err) => eprintln!("{}", err_report::Report::new(err)),
         }

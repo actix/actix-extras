@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bytestring::ByteString;
 
-/// An SSE data message.
+/// The fields of an SSE message. A message can contain metadata alone.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
     /// Message data. A block without a data field has `None`. An empty data field has `Some("")`.

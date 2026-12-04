@@ -183,7 +183,7 @@ mod tests {
                     id: Some("42".into()),
                 }),
                 Event::Comment("heartbeat".into()),
-                Event::Retry(Duration::from_secs(1)),
+                Event::retry(Duration::from_secs(1)),
             ],
         );
     }

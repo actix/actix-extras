@@ -281,7 +281,7 @@ impl MessageFrame {
         if self.data_count == 0 {
             src.advance(consumed);
 
-            if event.is_some() || id.is_some() {
+            if event.is_some() || id.is_some() || self.retry.is_some() {
                 return Ok(Some(Event::Message(Message {
                     data: None,
                     event,
@@ -290,7 +290,7 @@ impl MessageFrame {
                 })));
             }
 
-            return Ok(self.retry.map(Event::Retry));
+            return Ok(None);
         }
 
         let Some(first) = self.inline_data[0] else {

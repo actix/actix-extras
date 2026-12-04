@@ -4,6 +4,7 @@
 
 - Preserve CR and CRLF line endings when encoding message data and comments.
 - Change `Message::data` to `Option<ByteString>` to distinguish a missing data field from an empty one.
+- Replace `Event::Retry` with a message containing only a retry delay. Use `Event::retry(delay)` to construct one.
 
 ## 0.4.0
 

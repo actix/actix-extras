@@ -14,12 +14,19 @@ pub enum Event {
 
     /// Comment event.
     Comment(ByteString),
-
-    /// Retry recommendation event.
-    Retry(Duration),
 }
 
 impl Event {
+    /// Creates a message containing only a retry delay.
+    pub fn retry(delay: Duration) -> Self {
+        Self::Message(Message {
+            data: None,
+            event: None,
+            retry: Some(delay),
+            id: None,
+        })
+    }
+
     /// Encodes the event into a UTF-8 string, including the final blank line.
     ///
     /// # Errors
@@ -41,7 +48,6 @@ impl Event {
         let encoded = match self {
             Event::Message(message) => encode_message_string(message)?,
             Event::Comment(comment) => encode_comment_string(&comment),
-            Event::Retry(retry) => encode_retry_string(retry),
         };
 
         Ok(encoded.into())
@@ -52,7 +58,6 @@ impl Event {
         match self {
             Event::Message(message) => encode_message_bytes(message, dst)?,
             Event::Comment(comment) => encode_comment_bytes(comment.as_bytes(), dst),
-            Event::Retry(retry) => encode_retry_bytes(retry, dst),
         }
 
         Ok(())
@@ -211,27 +216,6 @@ fn count_crlf_simd<S: Simd>(simd: S, rest: &[u8]) -> usize {
 
 // Start with 16 bytes for common retry values; larger values can grow the buffer.
 const RETRY_CAPACITY: usize = 16;
-
-fn encode_retry_string(retry: Duration) -> String {
-    let mut buffer = itoa::Buffer::new();
-    let digits = buffer.format(retry.as_millis());
-    let mut dst = String::with_capacity(9 + digits.len());
-
-    dst.push_str("retry: ");
-    dst.push_str(digits);
-    dst.push_str("\n\n");
-
-    dst
-}
-
-fn encode_retry_bytes(retry: Duration, dst: &mut BytesMut) {
-    let mut buffer = itoa::Buffer::new();
-
-    dst.reserve(RETRY_CAPACITY);
-    dst.extend_from_slice(b"retry: ");
-    dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
-    dst.extend_from_slice(b"\n\n");
-}
 
 #[cold]
 #[inline(never)]
@@ -724,7 +708,7 @@ mod tests {
                 "id: 42\nevent: update\ndata: café\r\ndata: 世界\n\n",
             ),
             (Event::Comment("keep-alive".into()), ": keep-alive\n\n"),
-            (Event::Retry(Duration::from_millis(1500)), "retry: 1500\n\n"),
+            (Event::retry(Duration::from_millis(1500)), "retry: 1500\n\n"),
         ];
 
         for (event, expected) in cases {
@@ -763,19 +747,20 @@ mod tests {
     }
 
     #[test]
-    fn encodes_maximum_retry_in_messages_and_retry_events() {
-        for event in [
-            Event::Retry(Duration::MAX),
-            Event::Message(Message {
-                retry: Some(Duration::MAX),
-                ..Message::data("")
-            }),
+    fn encodes_maximum_retry_with_and_without_data() {
+        for (event, expected) in [
+            (
+                Event::retry(Duration::MAX),
+                "retry: 18446744073709551615999\n\n",
+            ),
+            (
+                Event::Message(Message {
+                    retry: Some(Duration::MAX),
+                    ..Message::data("")
+                }),
+                "retry: 18446744073709551615999\ndata: \n\n",
+            ),
         ] {
-            let expected = match event {
-                Event::Retry(_) => "retry: 18446744073709551615999\n\n",
-                _ => "retry: 18446744073709551615999\ndata: \n\n",
-            };
-
             assert_eq!(event.into_bytestring().unwrap(), expected);
         }
     }
@@ -786,7 +771,7 @@ mod tests {
             let retry = Duration::from_millis(millis);
 
             assert_eq!(
-                Event::Retry(retry).into_bytestring().unwrap(),
+                Event::retry(retry).into_bytestring().unwrap(),
                 format!("retry: {millis}\n\n"),
             );
 

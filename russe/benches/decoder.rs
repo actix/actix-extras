@@ -51,7 +51,7 @@ fn data_message(data: impl Into<ByteString>) -> Message {
 
 fn mixed_events() -> Vec<Event> {
     vec![
-        Event::Retry(Duration::from_millis(444)),
+        Event::retry(Duration::from_millis(444)),
         Event::Comment("begin by specifying retry duration".into()),
         Event::Message(data_message("msg1 simple")),
         Event::Message(data_message("msg2\nwith more on a newline")),
@@ -253,7 +253,7 @@ fn decode_message_batch(b: Bencher<'_, '_>, count: usize) {
 #[divan::bench(args = [1, 16, 128], sample_size = 32)]
 fn decode_retry_batch(b: Bencher<'_, '_>, count: usize) {
     let input = "retry: 1500\n\n".repeat(count);
-    let expected = vec![Event::Retry(Duration::from_millis(1500)); count];
+    let expected = vec![Event::retry(Duration::from_millis(1500)); count];
 
     bench_decode(b, &input, &expected, input.len());
 }

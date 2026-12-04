@@ -348,7 +348,10 @@ mod tests {
         let (task, mut events) = manager.send().await.unwrap();
         task.timeout(Duration::from_secs(5)).await.unwrap().unwrap();
 
-        assert!(matches!(events.recv().await, Some(Ok(Event::Retry(_)))));
+        assert_eq!(
+            events.recv().await.unwrap().unwrap(),
+            Event::retry(Duration::from_millis(1))
+        );
         assert!(matches!(events.recv().await, Some(Ok(Event::Message(_)))));
         assert!(events.recv().await.is_none());
 
