@@ -48,6 +48,54 @@ mod tests {
     use super::*;
     use crate::Message;
 
+    #[test]
+    fn distinguishes_missing_data_from_empty_data() {
+        let metadata = Message {
+            data: None,
+            id: Some("123".into()),
+            retry: Some(Duration::from_millis(500)),
+            event: None,
+        };
+        let empty = Message {
+            data: Some("".into()),
+            ..metadata.clone()
+        };
+
+        for (wire, expected, canonical) in [
+            (
+                "id: 123\nretry: 500\n\n",
+                &metadata,
+                "id: 123\nretry: 500\n\n",
+            ),
+            (
+                "retry: 500\nid: 123\n\n",
+                &metadata,
+                "id: 123\nretry: 500\n\n",
+            ),
+            (
+                "id: old\nid: 123\nretry: 500\n\n",
+                &metadata,
+                "id: 123\nretry: 500\n\n",
+            ),
+            (
+                "id: 123\nretry: 500\ndata:\n\n",
+                &empty,
+                "id: 123\nretry: 500\ndata: \n\n",
+            ),
+        ] {
+            let actual = crate::Decoder::default()
+                .decode(&mut BytesMut::from(wire))
+                .unwrap()
+                .unwrap();
+            assert_eq!(actual, Event::Message(expected.clone()));
+            assert_eq!(actual.clone().into_bytestring().unwrap(), canonical);
+
+            let mut dst = BytesMut::from("previous\n\n");
+            Encoder::default().encode(actual, &mut dst).unwrap();
+            assert_eq!(&dst["previous\n\n".len()..], canonical.as_bytes());
+        }
+    }
+
     #[quickcheck]
     fn message_data_roundtrips(data: String) {
         assert_message_roundtrip(data);
@@ -76,7 +124,7 @@ mod tests {
     #[test]
     fn encodes_message_data() {
         let message = Message {
-            data: "héllo".into(),
+            data: Some("héllo".into()),
             event: None,
             retry: None,
             id: None,
@@ -104,7 +152,7 @@ mod tests {
             ),
         ] {
             let message = Message {
-                data: data.into(),
+                data: Some(data.into()),
                 event: None,
                 retry: None,
                 id: None,
@@ -122,7 +170,7 @@ mod tests {
     #[test]
     fn encodes_message_fields() {
         let message = Message {
-            data: "payload".into(),
+            data: Some("payload".into()),
             event: Some(" update".into()),
             retry: Some(Duration::from_micros(1_234_567)),
             id: Some("42".into()),
@@ -191,7 +239,7 @@ mod tests {
             ("é", "世界\revent"),
         ] {
             let message = Message {
-                data: "payload".into(),
+                data: Some("payload".into()),
                 event: Some(event.into()),
                 retry: Some(Duration::from_secs(1)),
                 id: Some(id.into()),
@@ -211,7 +259,7 @@ mod tests {
     #[test]
     fn encodes_empty_message_fields() {
         let message = Message {
-            data: "".into(),
+            data: Some("".into()),
             event: Some("".into()),
             retry: Some(Duration::ZERO),
             id: Some("".into()),
@@ -262,7 +310,7 @@ mod tests {
             .unwrap();
         framed
             .feed(Event::Message(Message {
-                data: "first\nsecond\n".into(),
+                data: Some("first\nsecond\n".into()),
                 event: Some("update".into()),
                 retry: None,
                 id: Some("42".into()),
@@ -283,7 +331,7 @@ mod tests {
             Event::Retry(Duration::from_secs(1)),
             Event::Comment("keep-alive".into()),
             Event::Message(Message {
-                data: "first\nsecond\n".into(),
+                data: Some("first\nsecond\n".into()),
                 event: Some("update".into()),
                 retry: Some(Duration::from_millis(42)),
                 id: Some("123".into()),

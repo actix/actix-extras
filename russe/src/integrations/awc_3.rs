@@ -132,7 +132,9 @@ where
 /// while let Some(event) = events.recv().await {
 ///     match event {
 ///         Ok(Event::Message(msg)) => {
-///             println!("{}", msg.data);
+///             if let Some(data) = msg.data {
+///                 println!("{data}");
+///             }
 ///
 ///             if let Some(id) = msg.id {
 ///                 manager.commit_id(id);
@@ -374,7 +376,7 @@ mod tests {
             events,
             vec![
                 Event::Message(Message {
-                    data: "hello".into(),
+                    data: Some("hello".into()),
                     event: Some("update".into()),
                     retry: None,
                     id: Some("42".into()),
@@ -398,7 +400,7 @@ mod tests {
         assert_eq!(
             events,
             vec![Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 retry: None,
                 id: None,
@@ -430,7 +432,7 @@ mod tests {
         assert_eq!(
             event,
             Some(Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 retry: None,
                 id: None,
@@ -506,7 +508,7 @@ mod tests {
             events,
             vec![
                 Event::Message(Message {
-                    data: "hello".into(),
+                    data: Some("hello".into()),
                     event: Some("update".into()),
                     retry: None,
                     id: Some("42".into()),

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Preserve CR and CRLF line endings when encoding message data and comments.
+- Change `Message::data` to `Option<ByteString>` to distinguish a missing data field from an empty one.
 
 ## 0.4.0
 

@@ -7,7 +7,7 @@ use crate::{Event, Message};
 /// Builds a data-only message event.
 pub(super) fn data_event(data: ByteString) -> Event {
     Event::Message(Message {
-        data,
+        data: Some(data),
         event: None,
         retry: None,
         id: None,

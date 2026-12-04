@@ -42,7 +42,7 @@ const MIXED_INPUT: &str = indoc::indoc! {"
 
 fn data_message(data: impl Into<ByteString>) -> Message {
     Message {
-        data: data.into(),
+        data: Some(data.into()),
         event: None,
         retry: None,
         id: None,
@@ -210,7 +210,7 @@ fn decode_line_endings(b: Bencher<'_, '_>, name: &str) {
     let expected = [
         Event::Comment("heartbeat".into()),
         Event::Message(Message {
-            data: "café\n世界".into(),
+            data: Some("café\n世界".into()),
             id: Some("42".into()),
             event: Some("update".into()),
             retry: Some(Duration::from_millis(1500)),
@@ -424,4 +424,20 @@ fn main() {
     let _guard = rt.enter();
 
     divan::main();
+}
+
+#[divan::bench(sample_size = 32)]
+fn decode_metadata_batch(b: Bencher<'_, '_>) {
+    let input = "id: 123\nretry: 500\n\n".repeat(128);
+    let expected = vec![
+        Event::Message(Message {
+            id: Some("123".into()),
+            retry: Some(Duration::from_millis(500)),
+            event: None,
+            data: None
+        });
+        128
+    ];
+
+    bench_decode(b, &input, &expected, input.len());
 }

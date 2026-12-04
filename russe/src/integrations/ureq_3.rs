@@ -177,7 +177,7 @@ mod tests {
             events,
             vec![
                 Event::Message(Message {
-                    data: "hello".into(),
+                    data: Some("hello".into()),
                     event: Some("update".into()),
                     retry: None,
                     id: Some("42".into()),
@@ -211,7 +211,7 @@ mod tests {
             vec![
                 Event::Comment("heartbeat".into()),
                 Event::Message(Message {
-                    data: "café".into(),
+                    data: Some("café".into()),
                     event: None,
                     retry: None,
                     id: None,
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(
             events.next().unwrap().unwrap(),
             Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 retry: None,
                 id: None,
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(
             events,
             vec![Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 retry: None,
                 id: None,
@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(
             events,
             vec![Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 retry: None,
                 id: None,

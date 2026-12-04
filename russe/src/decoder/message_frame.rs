@@ -283,7 +283,7 @@ impl MessageFrame {
 
             if event.is_some() || id.is_some() {
                 return Ok(Some(Event::Message(Message {
-                    data: ByteString::new(),
+                    data: None,
                     event,
                     retry: self.retry,
                     id,
@@ -483,7 +483,7 @@ impl MessageFrame {
         };
 
         Ok(Some(Event::Message(Message {
-            data: data?,
+            data: Some(data?),
             event,
             retry: self.retry,
             id,

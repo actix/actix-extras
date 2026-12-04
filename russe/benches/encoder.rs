@@ -13,7 +13,7 @@ static ALLOC: AllocProfiler = AllocProfiler::system();
 
 fn data_message(data: impl Into<ByteString>) -> Message {
     Message {
-        data: data.into(),
+        data: Some(data.into()),
         event: None,
         retry: None,
         id: None,
@@ -45,7 +45,7 @@ fn encode_into_bytestring_multiline_message(b: Bencher<'_, '_>) {
     bench_event(
         b,
         Event::Message(Message {
-            data: "café\r\n世界\n\nnext\r".repeat(64).into(),
+            data: Some("café\r\n世界\n\nnext\r".repeat(64).into()),
             event: Some("update".into()),
             retry: Some(Duration::from_millis(1500)),
             id: Some("42".into()),
@@ -58,7 +58,7 @@ fn encode_into_bytestring_multiline_message(b: Bencher<'_, '_>) {
 fn encode_codec_message_fields_reused_buffer(b: Bencher<'_, '_>, size: usize) {
     let field = ByteString::from("x".repeat(size));
     let event = Event::Message(Message {
-        data: "payload".into(),
+        data: Some("payload".into()),
         event: Some(field.clone()),
         retry: None,
         id: Some(field),
@@ -200,4 +200,18 @@ fn encode_codec_retry_reused_buffer(b: Bencher<'_, '_>, millis: u64) {
 
 fn main() {
     divan::main();
+}
+
+#[divan::bench(sample_size = 32)]
+fn encode_metadata(b: Bencher<'_, '_>) {
+    bench_event(
+        b,
+        Event::Message(Message {
+            id: Some("123".into()),
+            retry: Some(Duration::from_millis(500)),
+            event: None,
+            data: None,
+        }),
+        "id: 123\nretry: 500\n\n",
+    );
 }

@@ -315,9 +315,20 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
 
-    let base_capacity = header_len + message.data.len() + 8;
+    let Some(data) = message.data.as_ref() else {
+        let mut dst = String::with_capacity(header_len + 1);
+        write_headers_string(
+            &mut dst,
+            message.id.as_deref(),
+            message.event.as_deref(),
+            message.retry,
+        );
+        dst.push('\n');
+        return Ok(dst);
+    };
+    let base_capacity = header_len + data.len() + 8;
 
-    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', message.data.as_bytes()) else {
+    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', data.as_bytes()) else {
         let mut dst = String::with_capacity(base_capacity);
 
         if header_len > 0 {
@@ -330,7 +341,7 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
         }
 
         dst.push_str("data: ");
-        dst.push_str(&message.data);
+        dst.push_str(data);
         dst.push_str("\n\n");
 
         return Ok(dst);
@@ -338,6 +349,7 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 
     Ok(encode_message_string_multiline(
         &message,
+        data,
         header_len,
         base_capacity,
         first_line_ending_idx,
@@ -347,11 +359,12 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 #[inline(never)]
 fn encode_message_string_multiline(
     message: &Message,
+    data: &str,
     header_len: usize,
     base_capacity: usize,
     first_line_ending_idx: usize,
 ) -> String {
-    let capacity = if message.data.len() > 1024 && first_line_ending_idx < 128 {
+    let capacity = if data.len() > 1024 && first_line_ending_idx < 128 {
         base_capacity
             .checked_next_power_of_two()
             .unwrap_or(base_capacity)
@@ -370,7 +383,7 @@ fn encode_message_string_multiline(
         );
     }
 
-    encode_string_lines(&mut dst, "data: ", &message.data, first_line_ending_idx);
+    encode_string_lines(&mut dst, "data: ", data, first_line_ending_idx);
 
     dst
 }
@@ -406,7 +419,18 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
 
-    let data = message.data.as_bytes();
+    let Some(data) = message.data.as_ref() else {
+        dst.reserve(header_len + 2);
+        write_headers_bytes_coalesced(
+            dst,
+            message.id.as_deref(),
+            message.event.as_deref(),
+            message.retry,
+        );
+        dst.extend_from_slice(if header_len == 0 { b"\n" } else { b"\n\n" });
+        return Ok(());
+    };
+    let data = data.as_bytes();
     let base_capacity = header_len + data.len() + 8;
 
     let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', data) else {
@@ -430,7 +454,7 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
         return Ok(());
     };
 
-    encode_message_bytes_multiline(&message, first_line_ending_idx, dst);
+    encode_message_bytes_multiline(&message, data, first_line_ending_idx, dst);
 
     Ok(())
 }
@@ -480,6 +504,7 @@ fn write_headers_into_slice(
 #[inline(never)]
 fn encode_message_bytes_multiline(
     message: &Message,
+    data: &[u8],
     first_line_ending_idx: usize,
     dst: &mut BytesMut,
 ) {
@@ -492,7 +517,6 @@ fn encode_message_bytes_multiline(
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + retry_digits.map_or(0, |digits| digits.len() + 8);
 
-    let data = message.data.as_bytes();
     let (extra, has_cr) = multiline_stats(&data[first_line_ending_idx..], 6);
     let total_len = header_len + data.len() + 8 + extra;
     let old_len = dst.len();
@@ -674,7 +698,7 @@ mod tests {
         let cases = [
             (
                 Event::Message(Message {
-                    data: "café\r\n世界".into(),
+                    data: Some("café\r\n世界".into()),
                     event: Some("update".into()),
                     id: Some("42".into()),
                     retry: None,
@@ -784,7 +808,7 @@ mod tests {
     fn rejects_invalid_message_fields() {
         for (id, event) in [(Some("bad\0id"), None), (None, Some("bad\nevent"))] {
             let message = Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: event.map(Into::into),
                 id: id.map(Into::into),
                 retry: None,
@@ -821,7 +845,7 @@ mod tests {
             ),
         ] {
             let message = Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: event.map(Into::into),
                 id: id.map(Into::into),
                 retry: None,
@@ -846,7 +870,7 @@ mod tests {
             (format!("{}\n", "é".repeat(100)), 200),
         ] {
             let message = Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 id: Some(id.into()),
                 retry: None,

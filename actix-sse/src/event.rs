@@ -42,7 +42,7 @@ impl Event {
                 retry,
                 data,
             }) => russe::Event::Message(russe::Message {
-                data,
+                data: Some(data),
                 event,
                 id,
                 retry,

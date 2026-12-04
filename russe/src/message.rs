@@ -5,8 +5,8 @@ use bytestring::ByteString;
 /// An SSE data message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
-    /// Message data.
-    pub data: ByteString,
+    /// Message data. A block without a data field has `None`. An empty data field has `Some("")`.
+    pub data: Option<ByteString>,
 
     /// Name of event.
     pub event: Option<ByteString>,
@@ -29,7 +29,7 @@ mod tests {
     impl Message {
         pub(crate) fn data(data: impl Into<ByteString>) -> Self {
             Self {
-                data: data.into(),
+                data: Some(data.into()),
                 ..Default::default()
             }
         }
@@ -42,7 +42,7 @@ mod tests {
             Self {
                 retry: None,
                 event: None,
-                data: ByteString::new(),
+                data: None,
                 id: None,
             }
         }

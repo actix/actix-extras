@@ -290,7 +290,7 @@ impl tokio_util::codec::Decoder for Decoder {
 
                             if let Some(id) = id.map_err(invalid_utf8)? {
                                 return Ok(Some(Event::Message(Message {
-                                    data: ByteString::new(),
+                                    data: None,
                                     event: None,
                                     retry: None,
                                     id: Some(id),
@@ -306,7 +306,7 @@ impl tokio_util::codec::Decoder for Decoder {
                                 src.advance(consumed);
 
                                 return Ok(Some(Event::Message(Message {
-                                    data: ByteString::new(),
+                                    data: None,
                                     event: Some(event.map_err(invalid_utf8)?),
                                     retry: None,
                                     id: None,
@@ -453,7 +453,7 @@ impl Decoder {
 
         let event = if data.is_some() || parsed.id.is_some() || parsed.event.is_some() {
             Some(Event::Message(Message {
-                data: data.unwrap_or_default(),
+                data,
                 event: parsed.event,
                 retry: parsed.retry,
                 id: parsed.id,
@@ -939,7 +939,7 @@ mod tests {
             panic!("expected a message");
         };
 
-        assert_eq!(first.data.as_ptr(), payload);
+        assert_eq!(first.data.as_ref().unwrap().as_ptr(), payload);
 
         input.extend_from_slice(frame.as_bytes());
 
@@ -947,7 +947,7 @@ mod tests {
             decoder.decode(&mut input).unwrap(),
             Some(Event::Message(Message::data(data.as_str()))),
         );
-        assert_eq!(&*first.data, data);
+        assert_eq!(first.data.as_deref().unwrap(), data);
         assert!(input.is_empty());
     }
 
@@ -971,7 +971,7 @@ mod tests {
                 panic!("expected a message");
             };
 
-            assert_eq!(first.data.as_ptr(), payload);
+            assert_eq!(first.data.as_ref().unwrap().as_ptr(), payload);
             assert_eq!(first.event.as_deref(), expected_event);
             assert_eq!(first.id.as_deref(), expected_id);
 
@@ -985,7 +985,7 @@ mod tests {
                     ..Message::data(data.as_str())
                 })),
             );
-            assert_eq!(&*first.data, data);
+            assert_eq!(first.data.as_deref().unwrap(), data);
             assert!(input.is_empty());
         }
     }
@@ -1021,8 +1021,8 @@ mod tests {
                 panic!("expected a message");
             };
 
-            assert_eq!(message.data.as_ptr(), payload);
-            assert_eq!(&*message.data, data);
+            assert_eq!(message.data.as_ref().unwrap().as_ptr(), payload);
+            assert_eq!(message.data.as_deref().unwrap(), data);
             assert_eq!(message.event.as_deref(), expected_event);
             assert!(input.is_empty());
         }
@@ -1095,18 +1095,18 @@ mod tests {
         let expected = [
             Event::Comment("heartbeat".into()),
             Event::Message(Message {
-                data: "café".into(),
+                data: Some("café".into()),
                 event: Some("update".into()),
                 id: Some("42".into()),
                 retry: Some(Duration::from_millis(500)),
             }),
             Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 id: Some("43".into()),
                 ..Default::default()
             }),
             Event::Message(Message {
-                data: "world".into(),
+                data: Some("world".into()),
                 event: Some("ping".into()),
                 ..Default::default()
             }),
@@ -1312,7 +1312,7 @@ mod tests {
                 assert_eq!(
                     decoder.decode(&mut input).unwrap(),
                     Some(Event::Message(Message {
-                        data: expected_data.join("\n").into(),
+                        data: Some(expected_data.join("\n").into()),
                         id: Some("42".into()),
                         event: Some("update".into()),
                         retry: Some(Duration::from_millis(250)),
@@ -1665,7 +1665,7 @@ mod tests {
         let ev = event_stream.next().await.unwrap().unwrap();
         assert_eq!(
             Event::Message(Message {
-                data: "msg4 with an ID".into(),
+                data: Some("msg4 with an ID".into()),
                 id: Some("42".into()),
                 ..Default::default()
             }),
@@ -1675,7 +1675,7 @@ mod tests {
         let ev = event_stream.next().await.unwrap().unwrap();
         assert_eq!(
             Event::Message(Message {
-                data: "msg5 specifies new retry".into(),
+                data: Some("msg5 specifies new retry".into()),
                 id: Some("43a".into()),
                 retry: Some(Duration::from_millis(999)),
                 event: None,
@@ -1686,7 +1686,7 @@ mod tests {
         let ev = event_stream.next().await.unwrap().unwrap();
         assert_eq!(
             Event::Message(Message {
-                data: "msg6 is named".into(),
+                data: Some("msg6 is named".into()),
                 event: Some("msg".into()),
                 ..Default::default()
             }),
@@ -2133,8 +2133,8 @@ mod tests {
                     panic!("expected a message");
                 };
 
-                assert_eq!(first.data.as_ptr(), payload);
-                assert_eq!(&*first.data, expected_data);
+                assert_eq!(first.data.as_ref().unwrap().as_ptr(), payload);
+                assert_eq!(first.data.as_deref().unwrap(), expected_data);
                 assert_eq!(first.event.as_deref(), Some("foo"));
                 assert_eq!(first.id.as_deref(), Some("123"));
                 assert!(input.is_empty());
@@ -2150,7 +2150,7 @@ mod tests {
                         ..Message::data(expected_data.as_str())
                     })),
                 );
-                assert_eq!(&*first.data, expected_data);
+                assert_eq!(first.data.as_deref().unwrap(), expected_data);
                 assert!(input.is_empty());
             }
         }
@@ -2166,8 +2166,8 @@ mod tests {
             panic!("expected a message");
         };
 
-        assert_eq!(msg.data.as_ptr(), payload);
-        assert_eq!(&*msg.data, format!("\n{large}\n\ntail"));
+        assert_eq!(msg.data.as_ref().unwrap().as_ptr(), payload);
+        assert_eq!(msg.data.as_deref().unwrap(), format!("\n{large}\n\ntail"));
         assert_eq!(msg.event.as_deref(), Some("mix"));
         assert!(input.is_empty());
     }
