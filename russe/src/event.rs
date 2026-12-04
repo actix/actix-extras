@@ -99,16 +99,49 @@ fn encode_retry_bytes(retry: Duration, dst: &mut BytesMut) {
 }
 
 fn encode_comment_string(comment: &str) -> String {
+    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', comment.as_bytes()) else {
+        let mut dst = String::with_capacity(comment.len() + 4);
+
+        dst.push_str(": ");
+        dst.push_str(comment);
+        dst.push_str("\n\n");
+
+        return dst;
+    };
+
+    encode_comment_string_multiline(comment, first_line_ending_idx)
+}
+
+#[inline(never)]
+fn encode_comment_string_multiline(comment: &str, first_line_ending_idx: usize) -> String {
     let mut dst = String::with_capacity(comment.len() + 4);
 
-    encode_string_lines(&mut dst, ": ", comment);
+    encode_string_lines(&mut dst, ": ", comment, first_line_ending_idx);
 
     dst
 }
 
 fn encode_comment_bytes(comment: &[u8], dst: &mut BytesMut) {
+    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', comment) else {
+        dst.reserve(comment.len() + 4);
+        dst.extend_from_slice(b": ");
+        dst.extend_from_slice(comment);
+        dst.extend_from_slice(b"\n\n");
+
+        return;
+    };
+
+    encode_comment_bytes_multiline(comment, first_line_ending_idx, dst);
+}
+
+#[inline(never)]
+fn encode_comment_bytes_multiline(
+    comment: &[u8],
+    first_line_ending_idx: usize,
+    dst: &mut BytesMut,
+) {
     dst.reserve(comment.len() + 4);
-    encode_byte_lines(dst, b": ", comment);
+    encode_byte_lines(dst, b": ", comment, first_line_ending_idx);
 }
 
 fn encode_message_string(message: Message) -> Result<String, EncodeError> {
@@ -120,11 +153,50 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
 
     let base_capacity = header_len + message.data.len() + 8;
 
-    // For data larger than 1 KiB, sample 128 bytes for short lines.
-    // Round the reservation so added prefixes use power-of-two growth.
-    let capacity = if message.data.len() > 1024
-        && memchr::memchr2(b'\r', b'\n', &message.data.as_bytes()[..128]).is_some()
-    {
+    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', message.data.as_bytes()) else {
+        let mut dst = String::with_capacity(base_capacity);
+
+        if let Some(id) = message.id.as_deref() {
+            dst.push_str("id: ");
+            dst.push_str(id);
+            dst.push('\n');
+        }
+
+        if let Some(event) = message.event.as_deref() {
+            dst.push_str("event: ");
+            dst.push_str(event);
+            dst.push('\n');
+        }
+
+        if let Some(retry) = message.retry {
+            let mut buffer = itoa::Buffer::new();
+
+            dst.push_str("retry: ");
+            dst.push_str(buffer.format(retry.as_millis()));
+            dst.push('\n');
+        }
+
+        dst.push_str("data: ");
+        dst.push_str(&message.data);
+        dst.push_str("\n\n");
+
+        return Ok(dst);
+    };
+
+    Ok(encode_message_string_multiline(
+        &message,
+        base_capacity,
+        first_line_ending_idx,
+    ))
+}
+
+#[inline(never)]
+fn encode_message_string_multiline(
+    message: &Message,
+    base_capacity: usize,
+    first_line_ending_idx: usize,
+) -> String {
+    let capacity = if message.data.len() > 1024 && first_line_ending_idx < 128 {
         base_capacity
             .checked_next_power_of_two()
             .unwrap_or(base_capacity)
@@ -154,9 +226,9 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
         dst.push('\n');
     }
 
-    encode_string_lines(&mut dst, "data: ", &message.data);
+    encode_string_lines(&mut dst, "data: ", &message.data, first_line_ending_idx);
 
-    Ok(dst)
+    dst
 }
 
 fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), EncodeError> {
@@ -169,11 +241,52 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
     let data = message.data.as_bytes();
     let base_capacity = header_len + data.len() + 8;
 
-    // For data larger than 1 KiB, sample 128 bytes for short lines.
-    // Round the reservation so added prefixes use power-of-two growth.
+    let Some(first_line_ending_idx) = memchr::memchr2(b'\r', b'\n', data) else {
+        dst.reserve(base_capacity);
+
+        if let Some(id) = message.id.as_deref() {
+            dst.extend_from_slice(b"id: ");
+            dst.extend_from_slice(id.as_bytes());
+            dst.extend_from_slice(b"\n");
+        }
+
+        if let Some(event) = message.event.as_deref() {
+            dst.extend_from_slice(b"event: ");
+            dst.extend_from_slice(event.as_bytes());
+            dst.extend_from_slice(b"\n");
+        }
+
+        if let Some(retry) = message.retry {
+            let mut buffer = itoa::Buffer::new();
+
+            dst.extend_from_slice(b"retry: ");
+            dst.extend_from_slice(buffer.format(retry.as_millis()).as_bytes());
+            dst.extend_from_slice(b"\n");
+        }
+
+        dst.extend_from_slice(b"data: ");
+        dst.extend_from_slice(data);
+        dst.extend_from_slice(b"\n\n");
+
+        return Ok(());
+    };
+
+    encode_message_bytes_multiline(&message, base_capacity, first_line_ending_idx, dst);
+
+    Ok(())
+}
+
+#[inline(never)]
+fn encode_message_bytes_multiline(
+    message: &Message,
+    base_capacity: usize,
+    first_line_ending_idx: usize,
+    dst: &mut BytesMut,
+) {
+    let data = message.data.as_bytes();
     let capacity = if data.len() > 1024
         && dst.capacity() - dst.len() < base_capacity
-        && memchr::memchr2(b'\r', b'\n', &data[..128]).is_some()
+        && first_line_ending_idx < 128
     {
         base_capacity
             .checked_next_power_of_two()
@@ -204,52 +317,60 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
         dst.extend_from_slice(b"\n");
     }
 
-    encode_byte_lines(dst, b"data: ", data);
-
-    Ok(())
+    encode_byte_lines(dst, b"data: ", data, first_line_ending_idx);
 }
 
 /// Prefixes each line, preserves empty lines, converts CRLF and CR to LF, and ends with a blank
 /// line.
-fn encode_string_lines(dst: &mut String, prefix: &str, mut text: &str) {
+fn encode_string_lines(
+    dst: &mut String,
+    prefix: &str,
+    mut text: &str,
+    first_line_ending_idx: usize,
+) {
+    let mut idx = first_line_ending_idx;
+
     loop {
         dst.push_str(prefix);
-
-        let Some(idx) = memchr::memchr2(b'\r', b'\n', text.as_bytes()) else {
-            dst.push_str(text);
-            dst.push_str("\n\n");
-
-            break;
-        };
 
         let line_ending = text.as_bytes()[idx];
 
         if line_ending == b'\n' {
             // Copy the line and its LF in one write.
             dst.push_str(&text[..=idx]);
+            text = &text[idx + 1..];
         } else {
             dst.push_str(&text[..idx]);
             dst.push('\n');
-        }
-
-        text = &text[idx + 1..];
-
-        if line_ending == b'\r' {
+            text = &text[idx + 1..];
             text = text.strip_prefix('\n').unwrap_or(text);
         }
+
+        let Some(next) = memchr::memchr2(b'\r', b'\n', text.as_bytes()) else {
+            break;
+        };
+
+        idx = next;
     }
+
+    dst.push_str(prefix);
+    dst.push_str(text);
+    dst.push_str("\n\n");
 }
 
 /// Prefixes each line, preserves empty lines, converts CRLF and CR to LF, and ends with a blank
 /// line.
-fn encode_byte_lines(dst: &mut BytesMut, prefix: &[u8], bytes: &[u8]) {
+#[inline(never)]
+fn encode_byte_lines(
+    dst: &mut BytesMut,
+    prefix: &[u8],
+    bytes: &[u8],
+    first_line_ending_idx: usize,
+) {
     let mut start = 0;
+    let mut idx = first_line_ending_idx;
 
-    for idx in memchr::memchr2_iter(b'\r', b'\n', bytes) {
-        if idx < start {
-            continue;
-        }
-
+    loop {
         dst.extend_from_slice(prefix);
 
         let line_ending = bytes[idx];
@@ -257,16 +378,22 @@ fn encode_byte_lines(dst: &mut BytesMut, prefix: &[u8], bytes: &[u8]) {
         if line_ending == b'\n' {
             // Copy the line and its LF in one write.
             dst.extend_from_slice(&bytes[start..=idx]);
+            start = idx + 1;
         } else {
             dst.extend_from_slice(&bytes[start..idx]);
             dst.extend_from_slice(b"\n");
+            start = idx + 1;
+
+            if bytes.get(start) == Some(&b'\n') {
+                start += 1;
+            }
         }
 
-        start = idx + 1;
+        let Some(next) = memchr::memchr2(b'\r', b'\n', &bytes[start..]) else {
+            break;
+        };
 
-        if line_ending == b'\r' && bytes.get(start) == Some(&b'\n') {
-            start += 1;
-        }
+        idx = start + next;
     }
 
     dst.extend_from_slice(prefix);
