@@ -74,6 +74,20 @@ fn validate_message(message: &Message) -> Result<(), EncodeError> {
     Ok(())
 }
 
+const SWAR_LO: u64 = 0x0101_0101_0101_0101;
+const SWAR_7F: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+const SWAR_LF: u64 = SWAR_LO * (b'\n' as u64);
+const SWAR_CR: u64 = SWAR_LO * (b'\r' as u64);
+
+/// Returns a mask with bit 7 set in every byte lane of `w` equal to `needle`, with zero
+/// inter-lane carry or borrow.
+#[inline]
+fn swar_eq_mask(w: u64, needle: u64) -> u64 {
+    let x = w ^ needle;
+    let lo = (x & SWAR_7F).wrapping_add(SWAR_7F);
+    !(lo | x | SWAR_7F)
+}
+
 /// Counts extra bytes added by line prefixes and CRLF shortening, plus whether any CR is present.
 fn multiline_stats(rest: &[u8], prefix_len: usize) -> (usize, bool) {
     let mut lf_count = 0usize;
@@ -103,14 +117,62 @@ fn multiline_stats(rest: &[u8], prefix_len: usize) -> (usize, bool) {
         return (lf_count * prefix_len, false);
     }
 
-    let crlf_count = if lf_count > 0 { count_crlf(rest) } else { 0 };
+    let crlf_count = if lf_count > 0 {
+        count_crlf_swar(rest)
+    } else {
+        0
+    };
     let line_breaks = lf_count + cr_count - crlf_count;
 
     (line_breaks * prefix_len - crlf_count, true)
 }
 
-fn count_crlf(rest: &[u8]) -> usize {
-    rest.windows(2).filter(|pair| *pair == b"\r\n").count()
+fn count_crlf_swar(rest: &[u8]) -> usize {
+    let mut crlf_count = 0usize;
+    let mut prev_cr = 0u64;
+
+    let (blocks, remainder) = rest.as_chunks::<256>();
+
+    for block in blocks {
+        let mut crlf_acc = 0u64;
+        let (words, _) = block.as_chunks::<8>();
+
+        for &word in words {
+            let w = u64::from_le_bytes(word);
+            let lf_hits = swar_eq_mask(w, SWAR_LF);
+            let cr_hits = swar_eq_mask(w, SWAR_CR);
+            let crlf_hits = ((cr_hits << 8) | prev_cr) & lf_hits;
+
+            crlf_acc += crlf_hits >> 7;
+            prev_cr = cr_hits >> 56;
+        }
+
+        crlf_count += (crlf_acc.wrapping_mul(SWAR_LO) >> 56) as usize;
+    }
+
+    let (words, tail) = remainder.as_chunks::<8>();
+    let mut crlf_acc = 0u64;
+
+    for &word in words {
+        let w = u64::from_le_bytes(word);
+        let lf_hits = swar_eq_mask(w, SWAR_LF);
+        let cr_hits = swar_eq_mask(w, SWAR_CR);
+        let crlf_hits = ((cr_hits << 8) | prev_cr) & lf_hits;
+
+        crlf_acc += crlf_hits >> 7;
+        prev_cr = cr_hits >> 56;
+    }
+
+    crlf_count += (crlf_acc.wrapping_mul(SWAR_LO) >> 56) as usize;
+
+    let mut prev_was_cr = prev_cr != 0;
+
+    for &byte in tail {
+        crlf_count += usize::from(prev_was_cr && byte == b'\n');
+        prev_was_cr = byte == b'\r';
+    }
+
+    crlf_count
 }
 
 // Start with 16 bytes for common retry values; larger values can grow the buffer.
