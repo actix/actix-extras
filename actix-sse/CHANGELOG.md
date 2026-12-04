@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve CR and CRLF line endings in message data and comments.
+
 ## 0.4.0
 
 - Upgrade `russe` dependency to `0.4`.
