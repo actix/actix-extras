@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0
+
 - Upgrade `russe` dependency to `0.4`.
 
 ## 0.3.0
