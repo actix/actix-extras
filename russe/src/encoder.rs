@@ -4,9 +4,9 @@ use crate::{EncodeError, Event};
 
 /// SSE encoder for use with [`tokio_util::codec::FramedWrite`].
 ///
-/// Implements [`tokio_util::codec::Encoder<Event>`]. Each event ends with a blank line. CRLF and
-/// bare CR in message data and comments are converted to LF. Empty lines are preserved. Retry
-/// delays are written in whole milliseconds. Fractions of a millisecond are discarded.
+/// Implements [`tokio_util::codec::Encoder<Event>`]. Each event ends with a blank line.
+/// The encoder preserves line endings and empty lines in message data and comments.
+/// Retry delays are written in whole milliseconds. Fractions of a millisecond are discarded.
 ///
 /// Returns [`EncodeError::InvalidFieldValue`] if an event name contains CR or LF, or an ID contains NUL,
 /// CR, or LF. These fields are checked before any bytes are added to the output buffer.
@@ -50,6 +50,10 @@ mod tests {
 
     #[quickcheck]
     fn message_data_roundtrips(data: String) {
+        assert_message_roundtrip(data);
+    }
+
+    fn assert_message_roundtrip(data: String) {
         let expected = Message::data(data.replace("\r\n", "\n").replace('\r', "\n"));
         let mut output = BytesMut::new();
 
@@ -62,6 +66,11 @@ mod tests {
             Some(Event::Message(expected)),
         );
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn mixed_line_endings_roundtrip_as_one_message() {
+        assert_message_roundtrip("first\r\n\rthird\n".into());
     }
 
     #[test]
@@ -91,7 +100,7 @@ mod tests {
             ),
             (
                 "first\r\nsecond\rthird\n",
-                "data: first\ndata: second\ndata: third\ndata: \n\n",
+                "data: first\r\ndata: second\rdata: third\ndata: \n\n",
             ),
         ] {
             let message = Message {
@@ -137,7 +146,7 @@ mod tests {
             ("keep-alive", ": keep-alive\n\n"),
             (
                 "\nfirst\r\nsecond\r\n\rthird\n",
-                ": \n: first\n: second\n: \n: third\n: \n\n",
+                ": \n: first\r\n: second\r\n: \r: third\n: \n\n",
             ),
         ] {
             let mut output = BytesMut::new();
@@ -217,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn appends_utf8_and_normalized_lines_to_existing_output() {
+    fn appends_utf8_and_mixed_line_endings_to_existing_output() {
         for event in [
             Event::Message(Message::data("é\r\n世界\r🦀\n")),
             Event::Comment("é\r\n世界\r🦀\n".into()),

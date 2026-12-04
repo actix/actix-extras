@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "local")]
-    async fn normalizes_line_endings() {
+    async fn preserves_line_endings() {
         let events = stream::iter([
             Event::Data(Data::new("first\r\nsecond\rthird\n")),
             Event::Comment("first\r\nsecond\rthird\n".into()),
@@ -330,7 +330,7 @@ mod tests {
 
         assert_eq!(
             body::to_bytes(sse).await.unwrap(),
-            "data: first\ndata: second\ndata: third\ndata: \n\n: first\n: second\n: third\n: \n\n",
+            "data: first\r\ndata: second\rdata: third\ndata: \n\n: first\r\n: second\r: third\n: \n\n",
         );
     }
 

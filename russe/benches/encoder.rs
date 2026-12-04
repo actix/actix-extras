@@ -39,7 +39,7 @@ fn encode_into_bytestring_message(b: Bencher<'_, '_>, size: usize) {
 fn encode_into_bytestring_multiline_message(b: Bencher<'_, '_>) {
     let expected = format!(
         "id: 42\nevent: update\nretry: 1500\n{}\n",
-        "data: café\ndata: 世界\ndata: \ndata: next\n".repeat(64) + "data: \n",
+        "data: café\r\ndata: 世界\ndata: \ndata: next\r".repeat(64) + "data: \n",
     );
 
     bench_event(
@@ -148,10 +148,19 @@ fn encode_codec_message_reused_buffer(b: Bencher<'_, '_>, size: usize) {
     });
 }
 
-#[divan::bench(args = [64, 4096], sample_size = 16)]
-fn encode_codec_multiline_message_reused_buffer(b: Bencher<'_, '_>, lines: usize) {
-    let data = "0123456789abcde\n".repeat(lines);
-    let expected = "data: 0123456789abcde\n".repeat(lines) + "data: \n\n";
+#[divan::bench(
+    args = [(64, "lf"), (64, "cr"), (64, "crlf"), (4096, "lf"), (4096, "cr"), (4096, "crlf")],
+    sample_size = 16,
+)]
+fn encode_codec_multiline_message_reused_buffer(b: Bencher<'_, '_>, (lines, kind): (usize, &str)) {
+    let ending = match kind {
+        "lf" => "\n",
+        "cr" => "\r",
+        "crlf" => "\r\n",
+        _ => unreachable!(),
+    };
+    let data = format!("0123456789abcde{ending}").repeat(lines);
+    let expected = format!("data: 0123456789abcde{ending}").repeat(lines) + "data: \n\n";
     let event = Event::Message(data_message(data));
     let mut output = BytesMut::with_capacity(expected.len());
     let mut encoder = Encoder::default();

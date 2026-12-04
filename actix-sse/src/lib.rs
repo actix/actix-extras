@@ -1,8 +1,8 @@
 //! Semantic server-sent events (SSE) responder.
 //!
-//! Message data and comments can contain multiple lines. CRLF and CR line endings are converted
-//! to LF. An ID with NUL, CR, or LF, or an event name with CR or LF, causes the response body to
-//! return an encoding error.
+//! Message data and comments can contain multiple lines. The responder preserves CRLF, CR, and LF
+//! line endings. An ID with NUL, CR, or LF, or an event name with CR or LF, causes the response
+//! body to return an encoding error.
 //!
 //! # Examples
 //! ```no_run

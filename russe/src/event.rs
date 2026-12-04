@@ -77,7 +77,7 @@ fn validate_message(message: &Message) -> Result<(), EncodeError> {
     Ok(())
 }
 
-/// Counts extra bytes added by line prefixes and CRLF shortening, plus whether any CR is present.
+/// Counts the bytes needed for line prefixes and reports whether any line ends with CR or CRLF.
 fn multiline_stats(rest: &[u8], prefix_len: usize) -> (usize, bool) {
     dispatch!(Level::new(), simd => multiline_stats_simd(simd, rest, prefix_len))
 }
@@ -98,7 +98,7 @@ fn multiline_stats_simd<S: Simd>(simd: S, rest: &[u8], prefix_len: usize) -> (us
 
     let line_breaks = lf_count + cr_count - crlf_count;
 
-    (line_breaks * prefix_len - crlf_count, true)
+    (line_breaks * prefix_len, true)
 }
 
 #[inline(always)]
@@ -547,8 +547,7 @@ fn write_headers_bytes_coalesced(
     }
 }
 
-/// Prefixes each line, preserves empty lines, converts CRLF and CR to LF, and ends with a blank
-/// line.
+/// Prefixes each line, copies its original ending, and appends a blank line.
 fn encode_string_lines(
     dst: &mut String,
     prefix: &str,
@@ -560,18 +559,9 @@ fn encode_string_lines(
     loop {
         dst.push_str(prefix);
 
-        let line_ending = text.as_bytes()[idx];
-
-        if line_ending == b'\n' {
-            // Copy the line and its LF in one write.
-            dst.push_str(&text[..=idx]);
-            text = &text[idx + 1..];
-        } else {
-            dst.push_str(&text[..idx]);
-            dst.push('\n');
-            text = &text[idx + 1..];
-            text = text.strip_prefix('\n').unwrap_or(text);
-        }
+        let end = line_ending_end(text.as_bytes(), idx);
+        dst.push_str(&text[..end]);
+        text = &text[end..];
 
         let Some(next) = memchr::memchr2(b'\r', b'\n', text.as_bytes()) else {
             break;
@@ -583,6 +573,13 @@ fn encode_string_lines(
     dst.push_str(prefix);
     dst.push_str(text);
     dst.push_str("\n\n");
+}
+
+/// Returns the offset after the line ending that starts at `idx`.
+#[inline]
+fn line_ending_end(bytes: &[u8], idx: usize) -> usize {
+    let next = idx + 1;
+    next + usize::from(bytes[idx] == b'\r' && bytes.get(next) == Some(&b'\n'))
 }
 
 /// Copies `src` into `dst` (which must have the same length), using inline overlapping register
@@ -611,8 +608,7 @@ fn copy_bytes_fast(dst: &mut [u8], src: &[u8]) {
     }
 }
 
-/// Prefixes each line of a multiline byte slice, preserves empty lines, converts CRLF/CR to LF,
-/// and appends the trailing blank line.
+/// Prefixes each line, copies its original ending, and appends a blank line.
 fn write_byte_lines_into<const P: usize>(
     out: &mut [u8],
     prefix: &[u8; P],
@@ -643,17 +639,15 @@ fn write_byte_lines_into<const P: usize>(
         }
     } else {
         loop {
-            let line = &bytes[start..idx];
+            let end = line_ending_end(bytes, idx);
+            let line = &bytes[start..end];
 
             out[pos..pos + P].copy_from_slice(prefix);
             pos += P;
             copy_bytes_fast(&mut out[pos..pos + line.len()], line);
             pos += line.len();
-            out[pos] = b'\n';
-            pos += 1;
 
-            let is_crlf = bytes[idx] == b'\r' && bytes.get(idx + 1) == Some(&b'\n');
-            start = idx + 1 + usize::from(is_crlf);
+            start = end;
 
             let Some(next) = memchr::memchr2(b'\r', b'\n', &bytes[start..]) else {
                 break;
@@ -685,7 +679,7 @@ mod tests {
                     id: Some("42".into()),
                     retry: None,
                 }),
-                "id: 42\nevent: update\ndata: café\ndata: 世界\n\n",
+                "id: 42\nevent: update\ndata: café\r\ndata: 世界\n\n",
             ),
             (Event::Comment("keep-alive".into()), ": keep-alive\n\n"),
             (Event::Retry(Duration::from_millis(1500)), "retry: 1500\n\n"),
@@ -700,11 +694,11 @@ mod tests {
     fn preserves_empty_lines_and_utf8_with_each_line_ending() {
         for (text, expected) in [
             ("", "data: \n\n"),
-            ("\r\n", "data: \ndata: \n\n"),
-            ("\r\r\n\n", "data: \ndata: \ndata: \ndata: \n\n"),
+            ("\r\n", "data: \r\ndata: \n\n"),
+            ("\r\r\n\n", "data: \rdata: \r\ndata: \ndata: \n\n"),
             (
                 "é\r\n世界\r🦀\n",
-                "data: é\ndata: 世界\ndata: 🦀\ndata: \n\n",
+                "data: é\r\ndata: 世界\rdata: 🦀\ndata: \n\n",
             ),
             ("é\0世界", "data: é\0世界\n\n"),
         ] {
@@ -771,7 +765,7 @@ mod tests {
         let short_lines = "\n".repeat(128);
         let long_line = "é世界".repeat(256);
         let data = format!("{short_lines}{long_line}\r\n");
-        let expected = format!("{}data: {long_line}\ndata: \n\n", "data: \n".repeat(128),);
+        let expected = format!("{}data: {long_line}\r\ndata: \n\n", "data: \n".repeat(128),);
         let event = Event::Message(Message::data(data));
 
         assert_eq!(event.clone().into_bytestring().unwrap(), expected);
@@ -882,13 +876,10 @@ mod tests {
             data.push_str(&"b\r\n".repeat(12));
             data.push('\r');
 
-            let expected_data = data.replace("\r\n", "\n").replace('\r', "\n");
             let expected = format!(
-                "{}\n",
-                expected_data
-                    .split('\n')
-                    .map(|line| format!("data: {line}\n"))
-                    .collect::<String>()
+                "data: {}\r\ndata: \x0bb\r\n{}data: \rdata: \n\n",
+                "a".repeat(cr_pos),
+                "data: b\r\n".repeat(11),
             );
 
             let event = Event::Message(Message::data(data.clone()));
@@ -941,7 +932,7 @@ mod tests {
                 (lf * prefix_len, false)
             } else {
                 let line_breaks = lf + cr - crlf;
-                (line_breaks * prefix_len - crlf, true)
+                (line_breaks * prefix_len, true)
             }
         }
 
@@ -972,7 +963,7 @@ mod tests {
     #[test]
     fn encodes_bare_cr_only_multiline_data() {
         let bare_cr = "line1\rline2\r".repeat(16);
-        let expected = format!("{}data: \n\n", "data: line1\ndata: line2\n".repeat(16));
+        let expected = format!("{}data: \n\n", "data: line1\rdata: line2\r".repeat(16));
         let event = Event::Message(Message::data(bare_cr));
 
         assert_eq!(event.clone().into_bytestring().unwrap(), expected);
