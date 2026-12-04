@@ -6,13 +6,38 @@ use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16, u8x64};
 
 use crate::{EncodeError, Message};
 
-/// An SSE event.
+/// An SSE event, either a message or a comment.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Message event.
+    ///
+    /// Messages typically contain the data field but are allowed to be metadata-only. Metadata
+    /// fields, since they are single-line fields, override ones which arrived earlier.
+    ///
+    /// Sample message events on the wire:
+    ///
+    /// ```plain
+    /// data: {"hello": "world"}
+    ///
+    /// id: 123
+    /// event: update-dom
+    /// data: <div>Hello, World!</div>
+    ///
+    /// id: b17a9a6f-f347-48ea-a4ae-4d42ca53bba3
+    /// retry: 8000
+    /// ```
     Message(Message),
 
     /// Comment event.
+    ///
+    /// Sample comment events on the wire:
+    ///
+    /// ```
+    /// : keep-alive
+    ///
+    /// : This is a
+    /// : multi-line comment.
+    /// ```
     Comment(ByteString),
 }
 
