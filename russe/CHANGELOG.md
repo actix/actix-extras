@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve CR and CRLF line endings when encoding message data and comments.
+
 ## 0.4.0
 
 - Split `Error` into `EncodeError`, `DecodeError`, and a `ManagerError` for each client module.
