@@ -91,6 +91,7 @@ pub(crate) async fn run<S, E>(
 
                 match &event {
                     Ok(Event::Retry(retry)) => delay = *retry,
+                    Ok(Event::Metadata(meta)) => delay = meta.retry.unwrap_or(delay),
                     Ok(Event::Message(msg)) => delay = msg.retry.unwrap_or(delay),
                     _ => {}
                 }

@@ -138,6 +138,11 @@ where
 ///                 manager.commit_id(id);
 ///             }
 ///         }
+///         Ok(Event::Metadata(meta)) => {
+///             if let Some(id) = meta.id {
+///                 manager.commit_id(id);
+///             }
+///         }
 ///         Ok(_) => {}
 ///         Err(err) => eprintln!("{err}"),
 ///     }

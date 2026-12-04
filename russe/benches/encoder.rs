@@ -5,7 +5,7 @@ use std::time::Duration;
 use bytes::BytesMut;
 use bytestring::ByteString;
 use divan::{AllocProfiler, Bencher, black_box};
-use russe::{Encoder, Event, Message};
+use russe::{Encoder, Event, Message, Metadata};
 use tokio_util::codec::Encoder as _;
 
 #[global_allocator]
@@ -191,4 +191,17 @@ fn encode_codec_retry_reused_buffer(b: Bencher<'_, '_>, millis: u64) {
 
 fn main() {
     divan::main();
+}
+
+#[divan::bench(sample_size = 32)]
+fn encode_metadata(b: Bencher<'_, '_>) {
+    bench_event(
+        b,
+        Event::Metadata(Metadata {
+            id: Some("123".into()),
+            retry: Some(Duration::from_millis(500)),
+            event: None,
+        }),
+        "id: 123\nretry: 500\n\n",
+    );
 }

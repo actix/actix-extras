@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Decode blocks with an ID or event name and no data as `Event::Metadata`. Encoding these blocks preserves the absence of data.
+
 ## 0.4.0
 
 - Split `Error` into `EncodeError`, `DecodeError`, and a `ManagerError` for each client module.

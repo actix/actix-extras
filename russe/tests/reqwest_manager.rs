@@ -84,8 +84,10 @@ macro_rules! manager_tests {
 
                 Mock::given(method("GET"))
                     .respond_with(
-                        ResponseTemplate::new(200)
-                            .set_body_raw("retry: 1\n\ndata: hello\n\n", russe::MEDIA_TYPE_STR),
+                        ResponseTemplate::new(200).set_body_raw(
+                            "id: 43\nretry: 1\n\ndata: hello\n\n",
+                            russe::MEDIA_TYPE_STR,
+                        ),
                     )
                     .up_to_n_times(1)
                     .expect(1)
@@ -111,7 +113,7 @@ macro_rules! manager_tests {
                 let (task, mut events) = manager.send().await.unwrap();
                 task.timeout(Duration::from_secs(5)).await.unwrap().unwrap();
 
-                assert!(matches!(events.recv().await, Some(Ok(Event::Retry(_)))));
+                assert!(matches!(events.recv().await, Some(Ok(Event::Metadata(_)))));
                 assert!(matches!(events.recv().await, Some(Ok(Event::Message(_)))));
                 assert!(events.recv().await.is_none());
 

@@ -35,6 +35,11 @@ async fn main() -> Result<(), ManagerError> {
                 }
             }
 
+            Ok(Event::Metadata(meta)) => {
+                if let Some(id) = meta.id {
+                    manager.commit_id(id);
+                }
+            }
             Ok(_) => {
                 // ignore comments & retry frames
             }

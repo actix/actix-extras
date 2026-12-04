@@ -5,7 +5,7 @@ use bytestring::ByteString;
 use memchr::{memchr, memchr2};
 
 use crate::{
-    CR, LF,
+    CR, LF, Metadata,
     decoder::{
         fields::{field_value, parse_id_value, parse_retry},
         share_payload,
@@ -282,8 +282,7 @@ impl MessageFrame {
             src.advance(consumed);
 
             if event.is_some() || id.is_some() {
-                return Ok(Some(Event::Message(Message {
-                    data: ByteString::new(),
+                return Ok(Some(Event::Metadata(Metadata {
                     event,
                     retry: self.retry,
                     id,

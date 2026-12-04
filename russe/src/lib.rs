@@ -88,7 +88,7 @@ pub use self::{
     encoder::Encoder,
     error::{DecodeError, EncodeError},
     event::Event,
-    message::Message,
+    message::{Message, Metadata},
 };
 
 pub(crate) const LF: u8 = b'\n';

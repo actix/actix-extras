@@ -11,15 +11,15 @@ use self::{
     fields::{data_event, field_value, parse_id, parse_retry, strip_space},
     message_frame::MessageFrame,
 };
-use crate::{CR, DecodeError, LF, event::Event, message::Message};
+use crate::{CR, DecodeError, LF, Metadata, event::Event, message::Message};
 
 const MIN_SHARED_PAYLOAD_SIZE: usize = 1024;
 
 /// SSE decoder.
 ///
 /// Comment lines within a frame are combined into one [`Event::Comment`] and emitted before its
-/// message or retry event, regardless of their position. Decoding and re-encoding can therefore
-/// produce different bytes.
+/// message, metadata, or retry event, regardless of their position. Decoding and re-encoding can
+/// therefore produce different bytes.
 ///
 /// If you call the codec directly, keep unread bytes in the buffer and append new bytes to them.
 #[derive(Debug, Clone, Default)]
@@ -44,6 +44,27 @@ enum FrameKind {
 /// Returns true when `size` is large enough to share `src`'s backing buffer.
 pub(crate) fn share_payload(src: &BytesMut, size: usize) -> bool {
     size >= MIN_SHARED_PAYLOAD_SIZE && size >= src.capacity().div_ceil(2)
+}
+
+/// Takes the payload of a single data line and consumes the frame.
+fn take_data(
+    src: &mut BytesMut,
+    start: usize,
+    end: usize,
+    consumed: usize,
+) -> Result<ByteString, str::Utf8Error> {
+    let size = end - start;
+
+    if share_payload(src, size) {
+        let mut payload = src.split_to(consumed);
+        payload.advance(start);
+        payload.truncate(size);
+        ByteString::try_from(payload)
+    } else {
+        let data = ByteString::try_from(&src[start..end]);
+        src.advance(consumed);
+        data
+    }
 }
 
 /// A single value range in the frame or an owned buffer of values joined with `LF`.
@@ -235,25 +256,17 @@ impl tokio_util::codec::Decoder for Decoder {
                         }
 
                         [b'd', ..] => {
-                            if let Some(value) = line.strip_prefix(b"data:") {
-                                let (offset, value) = match value.strip_prefix(b" ") {
-                                    Some(value) => (b"data: ".len(), value),
-                                    None => (b"data:".len(), value),
-                                };
-                                let size = value.len();
-
-                                let data = if share_payload(src, size) {
-                                    let mut payload = src.split_to(consumed);
-                                    payload.advance(offset);
-                                    payload.truncate(size);
-                                    ByteString::try_from(payload)
+                            if line.starts_with(b"data:") {
+                                let start = if line.get(b"data:".len()) == Some(&b' ') {
+                                    b"data: ".len()
                                 } else {
-                                    let data = ByteString::try_from(value);
-                                    src.advance(consumed);
-                                    data
+                                    b"data:".len()
                                 };
+                                let end = line.len();
+                                let data =
+                                    take_data(src, start, end, consumed).map_err(invalid_utf8)?;
 
-                                return Ok(Some(data_event(data.map_err(invalid_utf8)?)));
+                                return Ok(Some(data_event(data)));
                             }
 
                             let is_bare_data = line == b"data";
@@ -289,8 +302,7 @@ impl tokio_util::codec::Decoder for Decoder {
                             src.advance(consumed);
 
                             if let Some(id) = id.map_err(invalid_utf8)? {
-                                return Ok(Some(Event::Message(Message {
-                                    data: ByteString::new(),
+                                return Ok(Some(Event::Metadata(Metadata {
                                     event: None,
                                     retry: None,
                                     id: Some(id),
@@ -305,8 +317,7 @@ impl tokio_util::codec::Decoder for Decoder {
                                 let event = ByteString::try_from(value);
                                 src.advance(consumed);
 
-                                return Ok(Some(Event::Message(Message {
-                                    data: ByteString::new(),
+                                return Ok(Some(Event::Metadata(Metadata {
                                     event: Some(event.map_err(invalid_utf8)?),
                                     retry: None,
                                     id: None,
@@ -451,12 +462,18 @@ impl Decoder {
             }
         };
 
-        let event = if data.is_some() || parsed.id.is_some() || parsed.event.is_some() {
+        let event = if let Some(data) = data {
             Some(Event::Message(Message {
-                data: data.unwrap_or_default(),
+                data,
                 event: parsed.event,
                 retry: parsed.retry,
                 id: parsed.id,
+            }))
+        } else if parsed.id.is_some() || parsed.event.is_some() {
+            Some(Event::Metadata(Metadata {
+                id: parsed.id,
+                event: parsed.event,
+                retry: parsed.retry,
             }))
         } else {
             parsed.retry.map(Event::Retry)
@@ -919,7 +936,7 @@ mod tests {
 
         assert_eq!(
             decoder.decode(&mut buffer).unwrap(),
-            Some(Event::Message(Message {
+            Some(Event::Metadata(Metadata {
                 event: Some("ok".into()),
                 ..Default::default()
             })),
@@ -1762,21 +1779,21 @@ mod tests {
         for (input, expected) in [
             (
                 "id: 42\n\n",
-                Some(Event::Message(Message {
+                Some(Event::Metadata(Metadata {
                     id: Some("42".into()),
                     ..Default::default()
                 })),
             ),
             (
                 "id:42\r\n\r\n",
-                Some(Event::Message(Message {
+                Some(Event::Metadata(Metadata {
                     id: Some("42".into()),
                     ..Default::default()
                 })),
             ),
             (
                 "id\n\n",
-                Some(Event::Message(Message {
+                Some(Event::Metadata(Metadata {
                     id: Some("".into()),
                     ..Default::default()
                 })),
@@ -1784,21 +1801,21 @@ mod tests {
             ("identifier: 42\n\n", None),
             (
                 "event: ping\n\n",
-                Some(Event::Message(Message {
+                Some(Event::Metadata(Metadata {
                     event: Some("ping".into()),
                     ..Default::default()
                 })),
             ),
             (
                 "event:ping\r\n\r\n",
-                Some(Event::Message(Message {
+                Some(Event::Metadata(Metadata {
                     event: Some("ping".into()),
                     ..Default::default()
                 })),
             ),
             (
                 "event\n\n",
-                Some(Event::Message(Message {
+                Some(Event::Metadata(Metadata {
                     event: Some("".into()),
                     ..Default::default()
                 })),
@@ -2031,7 +2048,7 @@ mod tests {
             ),
             (
                 "event: foo\nid: 123\n\n",
-                vec![Event::Message(Message {
+                vec![Event::Metadata(Metadata {
                     event: Some("foo".into()),
                     id: Some("123".into()),
                     ..Default::default()

@@ -4,7 +4,7 @@ use bytes::BytesMut;
 use bytestring::ByteString;
 use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16, u8x64};
 
-use crate::{EncodeError, Message};
+use crate::{EncodeError, Message, Metadata};
 
 /// An SSE event.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +17,9 @@ pub enum Event {
 
     /// Retry recommendation event.
     Retry(Duration),
+
+    /// Fields from a block without data. The decoder emits [`Self::Retry`] for a lone retry field.
+    Metadata(Metadata),
 }
 
 impl Event {
@@ -40,6 +43,7 @@ impl Event {
     pub fn into_bytestring(self) -> Result<ByteString, EncodeError> {
         let encoded = match self {
             Event::Message(message) => encode_message_string(message)?,
+            Event::Metadata(meta) => encode_metadata_string(meta)?,
             Event::Comment(comment) => encode_comment_string(&comment),
             Event::Retry(retry) => encode_retry_string(retry),
         };
@@ -51,6 +55,7 @@ impl Event {
     pub(crate) fn encode_into(self, dst: &mut BytesMut) -> Result<(), EncodeError> {
         match self {
             Event::Message(message) => encode_message_bytes(message, dst)?,
+            Event::Metadata(meta) => encode_metadata_bytes(meta, dst)?,
             Event::Comment(comment) => encode_comment_bytes(comment.as_bytes(), dst),
             Event::Retry(retry) => encode_retry_bytes(retry, dst),
         }
@@ -59,16 +64,48 @@ impl Event {
     }
 }
 
-/// Validates `id` and `event` fields before any output bytes are written.
+#[cold]
+fn encode_metadata_string(meta: Metadata) -> Result<String, EncodeError> {
+    let id = meta.id.as_deref();
+    let event = meta.event.as_deref();
+    validate_headers(&meta.id, &meta.event)?;
+
+    let capacity = id.map_or(0, |id| id.len() + 5)
+        + event.map_or(0, |event| event.len() + 8)
+        + meta.retry.map_or(0, |_| RETRY_CAPACITY);
+    let mut dst = String::with_capacity(capacity + 1);
+
+    write_headers_string(&mut dst, id, event, meta.retry);
+    dst.push('\n');
+    Ok(dst)
+}
+
+#[cold]
+fn encode_metadata_bytes(meta: Metadata, dst: &mut BytesMut) -> Result<(), EncodeError> {
+    let id = meta.id.as_deref();
+    let event = meta.event.as_deref();
+    validate_headers(&meta.id, &meta.event)?;
+
+    let start = dst.len();
+    write_headers_bytes_coalesced(dst, id, event, meta.retry);
+    let end: &[u8] = if dst.len() == start { b"\n" } else { b"\n\n" };
+    dst.extend_from_slice(end);
+    Ok(())
+}
+
+/// Validates both fields before the encoder writes any bytes.
 #[inline]
-fn validate_message(message: &Message) -> Result<(), EncodeError> {
-    if let Some(id) = message.id.as_deref()
+fn validate_headers(
+    id: &Option<ByteString>,
+    event: &Option<ByteString>,
+) -> Result<(), EncodeError> {
+    if let Some(id) = id.as_deref()
         && let Some(offset) = memchr::memchr3(b'\0', b'\r', b'\n', id.as_bytes())
     {
         return Err(EncodeError::invalid_field_value("id", id, offset));
     }
 
-    if let Some(event) = message.event.as_deref()
+    if let Some(event) = event.as_deref()
         && let Some(offset) = memchr::memchr2(b'\r', b'\n', event.as_bytes())
     {
         return Err(EncodeError::invalid_field_value("event", event, offset));
@@ -309,11 +346,13 @@ fn encode_comment_bytes_multiline(
 }
 
 fn encode_message_string(message: Message) -> Result<String, EncodeError> {
-    validate_message(&message)?;
-
     let header_len = message.id.as_ref().map_or(0, |id| id.len() + 5)
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
+
+    if header_len > 0 {
+        validate_headers(&message.id, &message.event)?;
+    }
 
     let base_capacity = header_len + message.data.len() + 8;
 
@@ -400,11 +439,13 @@ fn write_headers_string(
 }
 
 fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), EncodeError> {
-    validate_message(&message)?;
-
     let header_len = message.id.as_ref().map_or(0, |id| id.len() + 5)
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
+
+    if header_len > 0 {
+        validate_headers(&message.id, &message.event)?;
+    }
 
     let data = message.data.as_bytes();
     let base_capacity = header_len + data.len() + 8;
@@ -521,7 +562,7 @@ fn encode_message_bytes_multiline(
 }
 
 /// Writes present message headers without a trailing LF so the caller can append the separator.
-#[inline]
+#[inline(always)]
 fn write_headers_bytes_coalesced(
     dst: &mut BytesMut,
     id: Option<&str>,

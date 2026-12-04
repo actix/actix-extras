@@ -7,7 +7,7 @@ use bytestring::ByteString;
 use divan::{AllocProfiler, Bencher, black_box};
 use futures_test::stream::StreamTestExt as _;
 use futures_util::{StreamExt as _, stream};
-use russe::{Decoder, Event, Message};
+use russe::{Decoder, Event, Message, Metadata};
 use tokio_util::{
     codec::{Decoder as _, FramedRead},
     io::StreamReader,
@@ -424,4 +424,19 @@ fn main() {
     let _guard = rt.enter();
 
     divan::main();
+}
+
+#[divan::bench(sample_size = 32)]
+fn decode_metadata_batch(b: Bencher<'_, '_>) {
+    let input = "id: 123\nretry: 500\n\n".repeat(128);
+    let expected = vec![
+        Event::Metadata(Metadata {
+            id: Some("123".into()),
+            retry: Some(Duration::from_millis(500)),
+            event: None
+        });
+        128
+    ];
+
+    bench_decode(b, &input, &expected, input.len());
 }

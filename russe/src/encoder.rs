@@ -48,6 +48,57 @@ mod tests {
     use super::*;
     use crate::Message;
 
+    #[test]
+    fn distinguishes_missing_data_from_empty_data() {
+        use crate::{Decoder, Metadata};
+
+        let meta = Metadata {
+            id: Some("123".into()),
+            retry: Some(Duration::from_millis(500)),
+            event: None,
+        };
+        let metadata = Event::Metadata(meta.clone());
+        let message = Event::Message(Message {
+            id: meta.id,
+            retry: meta.retry,
+            ..Message::data("")
+        });
+
+        for (wire, expected, canonical) in [
+            (
+                "id: 123\nretry: 500\n\n",
+                &metadata,
+                "id: 123\nretry: 500\n\n",
+            ),
+            (
+                "retry: 500\nid: 123\n\n",
+                &metadata,
+                "id: 123\nretry: 500\n\n",
+            ),
+            (
+                "id: old\nid: 123\nretry: 500\n\n",
+                &metadata,
+                "id: 123\nretry: 500\n\n",
+            ),
+            (
+                "id: 123\nretry: 500\ndata:\n\n",
+                &message,
+                "id: 123\nretry: 500\ndata: \n\n",
+            ),
+        ] {
+            let actual = Decoder::default()
+                .decode(&mut BytesMut::from(wire))
+                .unwrap()
+                .unwrap();
+            assert_eq!(&actual, expected);
+            assert_eq!(actual.clone().into_bytestring().unwrap(), canonical);
+
+            let mut dst = BytesMut::from("previous\n\n");
+            Encoder::default().encode(actual, &mut dst).unwrap();
+            assert_eq!(&dst["previous\n\n".len()..], canonical.as_bytes());
+        }
+    }
+
     #[quickcheck]
     fn message_data_roundtrips(data: String) {
         let expected = Message::data(data.replace("\r\n", "\n").replace('\r', "\n"));

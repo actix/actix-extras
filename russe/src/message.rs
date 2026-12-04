@@ -22,6 +22,19 @@ pub struct Message {
     pub id: Option<ByteString>,
 }
 
+/// SSE fields from a block that has no data field.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Metadata {
+    /// Event identifier.
+    pub id: Option<ByteString>,
+
+    /// Event name.
+    pub event: Option<ByteString>,
+
+    /// Recommended retry delay.
+    pub retry: Option<Duration>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
