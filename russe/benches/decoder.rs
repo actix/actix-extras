@@ -439,6 +439,17 @@ fn main() {
     divan::main();
 }
 
+#[divan::bench(args = [16, 64, 128, 1025], sample_size = 8)]
+fn decode_multiline_batch(b: Bencher<'_, '_>, lines: usize) {
+    let count = 16;
+    let single_input = format!("{}\n", "data: payload line\n".repeat(lines));
+    let input = single_input.repeat(count);
+    let data = "payload line\n".repeat(lines - 1) + "payload line";
+    let expected = vec![Event::Message(data_message(data)); count];
+
+    bench_decode(b, &input, &expected, input.len());
+}
+
 #[divan::bench(sample_size = 32)]
 fn decode_metadata_batch(b: Bencher<'_, '_>) {
     let input = "id: 123\nretry: 500\n\n".repeat(128);
