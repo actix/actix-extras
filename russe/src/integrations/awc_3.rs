@@ -350,7 +350,10 @@ mod tests {
 
         assert_eq!(
             events.recv().await.unwrap().unwrap(),
-            Event::retry(Duration::from_millis(1))
+            Event::Message(Message {
+                retry: Some(Duration::from_millis(1)),
+                ..Message::default()
+            })
         );
         assert!(matches!(events.recv().await, Some(Ok(Event::Message(_)))));
         assert!(events.recv().await.is_none());

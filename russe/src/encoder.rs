@@ -233,7 +233,13 @@ mod tests {
             let mut output = BytesMut::new();
 
             Encoder::default()
-                .encode(Event::retry(retry), &mut output)
+                .encode(
+                    Event::Message(Message {
+                        retry: Some(retry),
+                        ..Message::default()
+                    }),
+                    &mut output,
+                )
                 .unwrap();
 
             assert_eq!(output, expected);
@@ -293,7 +299,10 @@ mod tests {
         for event in [
             Event::Message(Message::data("é\r\n世界\r🦀\n")),
             Event::Comment("é\r\n世界\r🦀\n".into()),
-            Event::retry(Duration::MAX),
+            Event::Message(Message {
+                retry: Some(Duration::MAX),
+                ..Message::default()
+            }),
             Event::Message(Message {
                 id: Some("".into()),
                 event: Some("".into()),
@@ -316,7 +325,10 @@ mod tests {
         let mut framed = FramedWrite::new(Vec::new(), Encoder::default());
 
         framed
-            .feed(Event::retry(Duration::from_secs(1)))
+            .feed(Event::Message(Message {
+                retry: Some(Duration::from_secs(1)),
+                ..Message::default()
+            }))
             .await
             .unwrap();
         framed
@@ -343,7 +355,10 @@ mod tests {
     #[test]
     fn encoded_events_can_be_decoded() {
         let events = [
-            Event::retry(Duration::from_secs(1)),
+            Event::Message(Message {
+                retry: Some(Duration::from_secs(1)),
+                ..Message::default()
+            }),
             Event::Comment("keep-alive".into()),
             Event::Message(Message {
                 data: Some("first\nsecond\n".into()),

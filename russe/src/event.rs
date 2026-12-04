@@ -32,7 +32,7 @@ pub enum Event {
     ///
     /// Sample comment events on the wire:
     ///
-    /// ```
+    /// ```plain
     /// : keep-alive
     ///
     /// : This is a
@@ -42,16 +42,6 @@ pub enum Event {
 }
 
 impl Event {
-    /// Creates a message containing only a retry delay.
-    pub fn retry(delay: Duration) -> Self {
-        Self::Message(Message {
-            data: None,
-            event: None,
-            retry: Some(delay),
-            id: None,
-        })
-    }
-
     /// Encodes the event into a UTF-8 string, including the final blank line.
     ///
     /// # Errors
@@ -755,7 +745,13 @@ mod tests {
                 "id: 42\nevent: update\ndata: café\r\ndata: 世界\n\n",
             ),
             (Event::Comment("keep-alive".into()), ": keep-alive\n\n"),
-            (Event::retry(Duration::from_millis(1500)), "retry: 1500\n\n"),
+            (
+                Event::Message(Message {
+                    retry: Some(Duration::from_millis(1500)),
+                    ..Message::default()
+                }),
+                "retry: 1500\n\n",
+            ),
         ];
 
         for (event, expected) in cases {
@@ -797,7 +793,10 @@ mod tests {
     fn encodes_maximum_retry_with_and_without_data() {
         for (event, expected) in [
             (
-                Event::retry(Duration::MAX),
+                Event::Message(Message {
+                    retry: Some(Duration::MAX),
+                    ..Message::default()
+                }),
                 "retry: 18446744073709551615999\n\n",
             ),
             (
@@ -818,7 +817,12 @@ mod tests {
             let retry = Duration::from_millis(millis);
 
             assert_eq!(
-                Event::retry(retry).into_bytestring().unwrap(),
+                Event::Message(Message {
+                    retry: Some(retry),
+                    ..Message::default()
+                })
+                .into_bytestring()
+                .unwrap(),
                 format!("retry: {millis}\n\n"),
             );
 

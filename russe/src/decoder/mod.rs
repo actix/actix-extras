@@ -278,7 +278,12 @@ impl tokio_util::codec::Decoder for Decoder {
                             src.advance(consumed);
 
                             if let Some(delay) = retry {
-                                return Ok(Some(Event::retry(delay)));
+                                return Ok(Some(Event::Message(Message {
+                                    retry: Some(delay),
+                                    data: None,
+                                    id: None,
+                                    event: None,
+                                })));
                             }
 
                             continue;
@@ -676,7 +681,10 @@ mod tests {
                 events,
                 [
                     Event::Comment(comment.into()),
-                    Event::retry(Duration::from_millis(42)),
+                    Event::Message(Message {
+                        retry: Some(Duration::from_millis(42)),
+                        ..Message::default()
+                    }),
                     Event::Message(Message::data("next"))
                 ]
             );
@@ -1745,18 +1753,24 @@ mod tests {
         for (input, expected) in [
             (
                 "retry: 42\n\n",
-                Some(Event::retry(Duration::from_millis(42))),
+                Some(Event::Message(Message {
+                    retry: Some(Duration::from_millis(42)),
+                    ..Message::default()
+                })),
             ),
             (
                 "retry:42\r\n\r\n",
-                Some(Event::retry(Duration::from_millis(42))),
+                Some(Event::Message(Message {
+                    retry: Some(Duration::from_millis(42)),
+                    ..Message::default()
+                })),
             ),
             (
                 "retry: 18446744073709551616\n\n",
-                Some(Event::retry(Duration::new(
-                    18_446_744_073_709_551,
-                    616_000_000,
-                ))),
+                Some(Event::Message(Message {
+                    retry: Some(Duration::new(18_446_744_073_709_551, 616_000_000)),
+                    ..Message::default()
+                })),
             ),
             ("retry: invalid\n\n", None),
             ("retry\n\n", None),
@@ -2051,7 +2065,10 @@ mod tests {
             ),
             (
                 "id: a\0b\nretry: 500\n\n",
-                vec![Event::retry(Duration::from_millis(500))],
+                vec![Event::Message(Message {
+                    retry: Some(Duration::from_millis(500)),
+                    ..Message::default()
+                })],
             ),
             (
                 "id: a\0b\nretry: invalid\n\ndata: next\n\n",
@@ -2059,7 +2076,10 @@ mod tests {
             ),
             (
                 "retry: 500\nretry: invalid\n\n",
-                vec![Event::retry(Duration::from_millis(500))],
+                vec![Event::Message(Message {
+                    retry: Some(Duration::from_millis(500)),
+                    ..Message::default()
+                })],
             ),
             (
                 "retry: invalid\nretry: bad\n\ndata: next\n\n",
