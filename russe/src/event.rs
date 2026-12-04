@@ -35,6 +35,7 @@ impl Event {
     /// assert_eq!(encoded, ": keep-alive\n\n");
     /// # Ok::<_, russe::EncodeError>(())
     /// ```
+    #[inline]
     pub fn into_bytestring(self) -> Result<ByteString, EncodeError> {
         let encoded = match self {
             Event::Message(message) => encode_message_string(message)?,
@@ -45,6 +46,7 @@ impl Event {
         Ok(encoded.into())
     }
 
+    #[inline]
     pub(crate) fn encode_into(self, dst: &mut BytesMut) -> Result<(), EncodeError> {
         match self {
             Event::Message(message) => encode_message_bytes(message, dst)?,

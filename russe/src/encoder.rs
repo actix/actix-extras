@@ -30,6 +30,7 @@ pub struct Encoder {}
 impl tokio_util::codec::Encoder<Event> for Encoder {
     type Error = EncodeError;
 
+    #[inline]
     fn encode(&mut self, item: Event, dst: &mut BytesMut) -> Result<(), Self::Error> {
         item.encode_into(dst)
     }
