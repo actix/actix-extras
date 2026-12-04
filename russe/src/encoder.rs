@@ -96,6 +96,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn consumes_a_block_without_fields_at_eof() {
+        let event = Event::Message(Message::default());
+        let text = event.clone().into_bytestring().unwrap();
+        let mut bytes = BytesMut::new();
+        Encoder::default().encode(event, &mut bytes).unwrap();
+
+        assert_eq!(text.as_bytes(), bytes.as_ref());
+        assert_eq!(
+            crate::Decoder::default().decode_eof(&mut bytes).unwrap(),
+            None
+        );
+        assert!(bytes.is_empty());
+    }
+
     #[quickcheck]
     fn message_data_roundtrips(data: String) {
         assert_message_roundtrip(data);

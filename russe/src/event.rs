@@ -308,6 +308,26 @@ fn encode_comment_bytes_multiline(
     );
 }
 
+#[cold]
+#[inline(never)]
+fn encode_message_string_no_data(message: &Message, header_len: usize) -> String {
+    if header_len == 0 {
+        return String::from("\n\n");
+    }
+
+    let mut dst = String::with_capacity(header_len + 1);
+
+    write_headers_string(
+        &mut dst,
+        message.id.as_deref(),
+        message.event.as_deref(),
+        message.retry,
+    );
+    dst.push('\n');
+
+    dst
+}
+
 fn encode_message_string(message: Message) -> Result<String, EncodeError> {
     validate_message(&message)?;
 
@@ -315,16 +335,8 @@ fn encode_message_string(message: Message) -> Result<String, EncodeError> {
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
 
-    let Some(data) = message.data.as_ref() else {
-        let mut dst = String::with_capacity(header_len + 1);
-        write_headers_string(
-            &mut dst,
-            message.id.as_deref(),
-            message.event.as_deref(),
-            message.retry,
-        );
-        dst.push('\n');
-        return Ok(dst);
+    let Some(data) = message.data.as_deref() else {
+        return Ok(encode_message_string_no_data(&message, header_len));
     };
     let base_capacity = header_len + data.len() + 8;
 
@@ -412,6 +424,19 @@ fn write_headers_string(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn encode_message_bytes_no_data(message: &Message, header_len: usize, dst: &mut BytesMut) {
+    dst.reserve(header_len + 2);
+    write_headers_bytes_coalesced(
+        dst,
+        message.id.as_deref(),
+        message.event.as_deref(),
+        message.retry,
+    );
+    dst.extend_from_slice(b"\n\n");
+}
+
 fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), EncodeError> {
     validate_message(&message)?;
 
@@ -419,15 +444,8 @@ fn encode_message_bytes(message: Message, dst: &mut BytesMut) -> Result<(), Enco
         + message.event.as_ref().map_or(0, |event| event.len() + 8)
         + message.retry.map_or(0, |_| RETRY_CAPACITY);
 
-    let Some(data) = message.data.as_ref() else {
-        dst.reserve(header_len + 2);
-        write_headers_bytes_coalesced(
-            dst,
-            message.id.as_deref(),
-            message.event.as_deref(),
-            message.retry,
-        );
-        dst.extend_from_slice(if header_len == 0 { b"\n" } else { b"\n\n" });
+    let Some(data) = message.data.as_deref() else {
+        encode_message_bytes_no_data(&message, header_len, dst);
         return Ok(());
     };
     let data = data.as_bytes();
@@ -545,7 +563,7 @@ fn encode_message_bytes_multiline(
 }
 
 /// Writes present message headers without a trailing LF so the caller can append the separator.
-#[inline]
+#[inline(always)]
 fn write_headers_bytes_coalesced(
     dst: &mut BytesMut,
     id: Option<&str>,
