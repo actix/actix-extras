@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Upgrade `russe` dependency to `0.4`.
+
 ## 0.3.0
 
 - Stream type created by `Sse::from_infallible_stream()` constructor now uses `actix_web::body::InfallibleStream`.
