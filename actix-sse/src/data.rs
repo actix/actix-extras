@@ -4,7 +4,7 @@ use bytestring::ByteString;
 
 /// An SSE message with optional `data`, `id`, `event`, and `retry` fields.
 ///
-/// Use `Data::default().id("42")` to send an ID without a payload.
+/// Use `Data::without_data().id("42")` to send an ID without a payload.
 /// Use `Data::new("")` to send an empty `data` field.
 ///
 /// # Examples
@@ -36,7 +36,7 @@ use bytestring::ByteString;
 /// # }; test();
 /// ```
 #[must_use]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Data {
     pub(crate) id: Option<ByteString>,
     pub(crate) event: Option<ByteString>,
@@ -55,7 +55,17 @@ impl Data {
     pub fn new(data: impl Into<ByteString>) -> Self {
         Self {
             data: Some(data.into()),
-            ..Self::default()
+            ..Self::without_data()
+        }
+    }
+
+    /// Constructs a message without a `data` field.
+    pub const fn without_data() -> Self {
+        Self {
+            id: None,
+            event: None,
+            retry: None,
+            data: None,
         }
     }
 

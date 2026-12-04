@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Support messages without a `data` field using `Data::default()`.
+- Support messages without a `data` field using `Data::without_data()`.
 - Preserve CR and CRLF line endings in message data and comments.
 
 ## 0.4.0

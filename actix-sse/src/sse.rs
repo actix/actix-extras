@@ -206,7 +206,9 @@ mod tests {
 
     #[tokio::test(flavor = "local")]
     async fn distinguishes_missing_and_empty_data() {
-        let metadata = Data::default().id("123").retry(Duration::from_millis(500));
+        let metadata = Data::without_data()
+            .id("123")
+            .retry(Duration::from_millis(500));
         let events = stream::iter([metadata.into(), Data::new("").into()]);
         let sse = Sse::from_infallible_stream(events);
 
