@@ -15,7 +15,7 @@ bytes = "1"
 bytestring = "1"
 futures-util = "0.3"
 pin-project-lite = "0.2"
-russe = "0.4"
+russe = "0.5"
 tokio = "1"
 tokio-stream = "0.1"
 

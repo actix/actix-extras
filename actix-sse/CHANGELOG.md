@@ -4,6 +4,7 @@
 
 - Support messages without a `data` field using `Data::none()`.
 - Preserve CR and CRLF line endings in message data and comments.
+- Upgrade `russe` dependency to `0.5`.
 
 ## 0.4.0
 

@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- The `Message::data` field is now an `Option<ByteString>`.
+- Remove `Event::Retry` enum variant.
 - Preserve CR and CRLF line endings when encoding message data and comments.
-- Change `Message::data` to `Option<ByteString>` to distinguish a missing data field from an empty one.
-- Replace `Event::Retry` with a message containing only a retry delay.
 
 ## 0.4.0
 
