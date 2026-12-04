@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use bytes::BytesMut;
 use bytestring::ByteString;
+use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16, u8x64};
 
 use crate::{EncodeError, Message};
 
@@ -76,41 +77,134 @@ fn validate_message(message: &Message) -> Result<(), EncodeError> {
 
 /// Counts extra bytes added by line prefixes and CRLF shortening, plus whether any CR is present.
 fn multiline_stats(rest: &[u8], prefix_len: usize) -> (usize, bool) {
-    let mut lf_count = 0usize;
-    let mut cr_count = 0usize;
+    dispatch!(Level::new(), simd => multiline_stats_simd(simd, rest, prefix_len))
+}
 
-    let (chunks, remainder) = rest.as_chunks::<128>();
-
-    for chunk in chunks {
-        let mut lf = 0u8;
-        let mut cr = 0u8;
-
-        for &byte in chunk {
-            lf += u8::from(byte == b'\n');
-            cr += u8::from(byte == b'\r');
-        }
-
-        lf_count += usize::from(lf);
-        cr_count += usize::from(cr);
-    }
-
-    for &byte in remainder {
-        lf_count += usize::from(byte == b'\n');
-        cr_count += usize::from(byte == b'\r');
-    }
+#[inline(always)]
+fn multiline_stats_simd<S: Simd>(simd: S, rest: &[u8], prefix_len: usize) -> (usize, bool) {
+    let (lf_count, cr_count) = count_lf_cr_simd(simd, rest);
 
     if cr_count == 0 {
         return (lf_count * prefix_len, false);
     }
 
-    let crlf_count = if lf_count > 0 { count_crlf(rest) } else { 0 };
+    let crlf_count = if lf_count > 0 {
+        count_crlf_simd(simd, rest)
+    } else {
+        0
+    };
+
     let line_breaks = lf_count + cr_count - crlf_count;
 
     (line_breaks * prefix_len - crlf_count, true)
 }
 
-fn count_crlf(rest: &[u8]) -> usize {
-    rest.windows(2).filter(|pair| *pair == b"\r\n").count()
+#[inline(always)]
+fn count_lf_cr_simd<S: Simd>(simd: S, rest: &[u8]) -> (usize, usize) {
+    let lf_needle = u8x64::splat(simd, b'\n');
+    let cr_needle = u8x64::splat(simd, b'\r');
+
+    let mut lf_count = 0usize;
+    let mut cr_count = 0usize;
+
+    let (chunks, remainder) = rest.as_chunks::<64>();
+
+    // Accumulate at most 255 chunks per lane so each u8 lane stays within 0..=255.
+    for block in chunks.chunks(255) {
+        let mut lf_acc = u8x64::splat(simd, 0);
+        let mut cr_acc = u8x64::splat(simd, 0);
+
+        for chunk in block {
+            let v = u8x64::from_slice(simd, chunk);
+
+            // True mask lanes hold -1 (0xFF), so wrapping subtraction increments each hit by 1.
+            lf_acc -= v.simd_eq(lf_needle).to_vector().cast_unsigned();
+            cr_acc -= v.simd_eq(cr_needle).to_vector().cast_unsigned();
+        }
+
+        lf_count += usize::from(lf_acc.pairwise_widening_add().reduce_sum());
+        cr_count += usize::from(cr_acc.pairwise_widening_add().reduce_sum());
+    }
+
+    let (tail_chunks, tail_rem) = remainder.as_chunks::<16>();
+
+    if !tail_chunks.is_empty() {
+        let lf_n = u8x16::splat(simd, b'\n');
+        let cr_n = u8x16::splat(simd, b'\r');
+        let mut lf_acc = u8x16::splat(simd, 0);
+        let mut cr_acc = u8x16::splat(simd, 0);
+
+        for chunk in tail_chunks {
+            let v = u8x16::from_slice(simd, chunk);
+
+            lf_acc -= v.simd_eq(lf_n).to_vector().cast_unsigned();
+            cr_acc -= v.simd_eq(cr_n).to_vector().cast_unsigned();
+        }
+
+        lf_count += usize::from(lf_acc.pairwise_widening_add().reduce_sum());
+        cr_count += usize::from(cr_acc.pairwise_widening_add().reduce_sum());
+    }
+
+    for &byte in tail_rem {
+        lf_count += usize::from(byte == b'\n');
+        cr_count += usize::from(byte == b'\r');
+    }
+
+    (lf_count, cr_count)
+}
+
+#[inline(always)]
+fn count_crlf_simd<S: Simd>(simd: S, rest: &[u8]) -> usize {
+    if rest.len() < 2 {
+        return 0;
+    }
+
+    let lf_needle = u8x64::splat(simd, b'\n');
+    let cr_needle = u8x64::splat(simd, b'\r');
+
+    let (a_chunks, a_rem) = rest[..rest.len() - 1].as_chunks::<64>();
+    let (b_chunks, b_rem) = rest[1..].as_chunks::<64>();
+
+    let mut crlf_count = 0usize;
+
+    for (a_block, b_block) in a_chunks.chunks(255).zip(b_chunks.chunks(255)) {
+        let mut crlf_acc = u8x64::splat(simd, 0);
+
+        for (ac, bc) in a_block.iter().zip(b_block) {
+            let cur = u8x64::from_slice(simd, ac);
+            let next = u8x64::from_slice(simd, bc);
+            let crlf = cur.simd_eq(cr_needle) & next.simd_eq(lf_needle);
+
+            crlf_acc -= crlf.to_vector().cast_unsigned();
+        }
+
+        crlf_count += usize::from(crlf_acc.pairwise_widening_add().reduce_sum());
+    }
+
+    let (ta_chunks, ta_rem) = a_rem.as_chunks::<16>();
+    let (tb_chunks, tb_rem) = b_rem.as_chunks::<16>();
+
+    if !ta_chunks.is_empty() {
+        let lf_n = u8x16::splat(simd, b'\n');
+        let cr_n = u8x16::splat(simd, b'\r');
+        let mut crlf_acc = u8x16::splat(simd, 0);
+
+        for (ac, bc) in ta_chunks.iter().zip(tb_chunks) {
+            let cur = u8x16::from_slice(simd, ac);
+            let next = u8x16::from_slice(simd, bc);
+            let crlf = cur.simd_eq(cr_n) & next.simd_eq(lf_n);
+
+            crlf_acc -= crlf.to_vector().cast_unsigned();
+        }
+
+        crlf_count += usize::from(crlf_acc.pairwise_widening_add().reduce_sum());
+    }
+
+    for (&a, &b) in ta_rem.iter().zip(tb_rem) {
+        crlf_count += usize::from(a == b'\r' && b == b'\n');
+    }
+
+    crlf_count
 }
 
 // Start with 16 bytes for common retry values; larger values can grow the buffer.
@@ -778,7 +872,9 @@ mod tests {
 
     #[test]
     fn encodes_crlf_boundary_cases() {
-        for cr_pos in [0, 6, 7, 8, 15, 16, 127, 128, 255, 256, 263] {
+        for cr_pos in [
+            0, 6, 7, 8, 15, 16, 31, 32, 62, 63, 64, 65, 127, 128, 255, 256, 263, 16_319, 16_320,
+        ] {
             let mut data = "a".repeat(cr_pos);
             data.push_str("\r\n\x0b");
             data.push_str(&"b\r\n".repeat(12));
@@ -821,6 +917,53 @@ mod tests {
                 expected_comment.as_bytes(),
                 "comment cr_pos={cr_pos}",
             );
+        }
+    }
+
+    #[test]
+    fn multiline_stats_matches_scalar_across_boundaries() {
+        fn scalar_stats(rest: &[u8], prefix_len: usize) -> (usize, bool) {
+            let mut lf = 0usize;
+            let mut cr = 0usize;
+            let mut crlf = 0usize;
+            let mut prev_cr = false;
+
+            for &byte in rest {
+                lf += usize::from(byte == b'\n');
+                cr += usize::from(byte == b'\r');
+                crlf += usize::from(prev_cr && byte == b'\n');
+                prev_cr = byte == b'\r';
+            }
+
+            if cr == 0 {
+                (lf * prefix_len, false)
+            } else {
+                let line_breaks = lf + cr - crlf;
+                (line_breaks * prefix_len - crlf, true)
+            }
+        }
+
+        let cases = [
+            Vec::new(),
+            b"\n".to_vec(),
+            b"\r".to_vec(),
+            b"\r\n".to_vec(),
+            b"\n\r".to_vec(),
+            vec![b'\n'; 20_000],
+            vec![b'\r'; 20_000],
+            b"\r\n".repeat(10_000),
+        ];
+
+        for case in &cases {
+            for prefix_len in [2usize, 6usize] {
+                let expected = scalar_stats(case, prefix_len);
+
+                assert_eq!(multiline_stats(case, prefix_len), expected);
+                assert_eq!(
+                    dispatch!(Level::baseline(), simd => multiline_stats_simd(simd, case, prefix_len)),
+                    expected,
+                );
+            }
         }
     }
 
