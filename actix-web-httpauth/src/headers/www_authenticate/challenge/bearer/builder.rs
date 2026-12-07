@@ -6,7 +6,7 @@ use super::{Bearer, Error};
 ///
 /// It is up to implementor to fill all required fields, neither this `Builder` nor [`Bearer`]
 /// provide any validation.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BearerBuilder(Bearer);
 
 impl BearerBuilder {

@@ -48,6 +48,12 @@ impl Config {
     }
 }
 
+impl From<bearer::Bearer> for Config {
+    fn from(b: bearer::Bearer) -> Self {
+        Self(b)
+    }
+}
+
 impl AsRef<bearer::Bearer> for Config {
     fn as_ref(&self) -> &bearer::Bearer {
         &self.0
