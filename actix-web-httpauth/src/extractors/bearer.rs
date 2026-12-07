@@ -35,6 +35,17 @@ impl Config {
         self.0.realm = Some(value.into());
         self
     }
+
+    /// Set challenge `resource_metadata` attribute, as defined in [RFC 9728 §5.1].
+    ///
+    /// The value is the URL of the protected resource's metadata document. It is up to
+    /// implementor to provide a properly-formed absolute URL.
+    ///
+    /// [RFC 9728 §5.1]: https://www.rfc-editor.org/info/rfc9728/#section-5.1
+    pub fn resource_metadata<T: Into<Cow<'static, str>>>(mut self, value: T) -> Self {
+        self.0.resource_metadata = Some(value.into());
+        self
+    }
 }
 
 impl AsRef<bearer::Bearer> for Config {
