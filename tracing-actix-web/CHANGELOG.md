@@ -4,6 +4,8 @@
 
 ## 0.8.0
 
+- Remove built-in `opentelemetry_0_*` feature flags and OpenTelemetry dependencies from `tracing-actix-web`.
+  - Use `tracing-actix-web-opentelemetry` as the OpenTelemetry adapter crate instead.
 - Add a backend-neutral `TraceContext` hook to attach distributed tracing context to root spans.
 
 ## 0.7.26
