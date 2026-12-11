@@ -107,12 +107,23 @@ jobs:
         with:
           persist-credentials: false
 
+      # Runs alongside the Rust toolchain install; nothing reads OpenSSL until `wait` below.
       - name: Install OpenSSL
+        id: openssl
+        background: true
+        shell: bash
+        run: |
+          set -e
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            choco install openssl --version=1.1.1.2100 -y --no-progress
+          fi
+
+      # Set before Install Rust so setup-rust-toolchain keeps this RUSTFLAGS and its cache key.
+      - name: Configure OpenSSL
         if: matrix.target.name == 'Windows'
         shell: bash
         run: |
           set -e
-          choco install openssl --version=1.1.1.2100 -y --no-progress
           echo 'OPENSSL_DIR=C:\Program Files\OpenSSL' >> $GITHUB_ENV
           echo "RUSTFLAGS=-C target-feature=+crt-static" >> $GITHUB_ENV
 
@@ -125,6 +136,8 @@ jobs:
         uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-hack,cargo-ci-cache-clean,just
+
+      - wait: [openssl]
 
       - name: workaround MSRV issues
         if: matrix.version.name == 'msrv'
