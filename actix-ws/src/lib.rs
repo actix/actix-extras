@@ -90,7 +90,7 @@ mod session;
 mod stream;
 
 pub use self::{
-    aggregated::{AggregatedMessage, AggregatedMessageStream},
+    aggregated::{AggregatedMessage, AggregatedMessageStream, InvalidUtf8},
     extract::WebSocket,
     session::{Closed, Session},
     stream::{MessageStream, StreamingBody},
