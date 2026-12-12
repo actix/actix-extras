@@ -1,6 +1,6 @@
 [package]
 name = "tracing-actix-web"
-version = "0.7.26"
+version = "0.8.0"
 authors = ["Luca Palmieri <rust@lpalmieri.com>"]
 documentation = "https://docs.rs/tracing-actix-web/"
 readme = "README.md"
@@ -153,6 +153,7 @@ tracing-opentelemetry_0_34_pkg = { package = "tracing-opentelemetry", version = 
 
 [dev-dependencies]
 actix-web = { version = "4", default-features = false, features = ["macros"] }
+tokio = { version = "1.51", features = ["macros", "rt"] }
 tracing-subscriber = { version = "0.3", features = ["registry", "env-filter"] }
 tracing-bunyan-formatter = "0.3.0"
 tracing-log = "0.2"
