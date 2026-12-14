@@ -41,7 +41,7 @@ pub enum CorsConfigError {
 impl_more::impl_display_enum! {
     CorsConfigError:
     InvalidOrigin { .. } => "Invalid allowed origin",
-    WildcardOrigin => "Use `send_wildcard` instead of passing `*` to `allowed_origin`",
+    WildcardOrigin => "Wildcard in `allowed_origin` is not allowed; use `send_wildcard`",
     InvalidMethod { .. } => "Invalid allowed method",
     InvalidAllowedHeader { .. } => "Invalid allowed header",
     InvalidExposedHeader { .. } => "Invalid exposed header",
