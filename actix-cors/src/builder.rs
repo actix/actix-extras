@@ -2,6 +2,7 @@ use std::{
     collections::HashSet,
     future::{ready, Ready},
     rc::Rc,
+    sync::Arc,
 };
 
 use actix_web::{
@@ -12,20 +13,17 @@ use actix_web::{
         header::{HeaderName, HeaderValue},
         Method, Uri,
     },
-    Either, Error, Result,
+    Error, Result,
 };
 use log::error;
 use once_cell::sync::Lazy;
 use smallvec::smallvec;
 
-use crate::{AllOrSome, CorsError, CorsMiddleware, Inner, OriginFn};
+use crate::{AllOrSome, CorsConfigError, CorsMiddleware, Inner, OriginFn};
 
-/// Convenience for getting mut refs to inner. Cleaner than `Rc::get_mut`.
+/// Convenience for getting mut refs to inner. Cleaner than `Rc::get_mut()`.
 /// Additionally, always causes first error (if any) to be reported during initialization.
-fn cors<'a>(
-    inner: &'a mut Rc<Inner>,
-    err: &Option<Either<HttpError, CorsError>>,
-) -> Option<&'a mut Inner> {
+fn cors<'a>(inner: &'a mut Rc<Inner>, err: &Option<CorsConfigError>) -> Option<&'a mut Inner> {
     if err.is_some() {
         return None;
     }
@@ -62,10 +60,9 @@ static ALL_METHODS_SET: Lazy<HashSet<Method>> = Lazy::new(|| {
 ///
 /// # Errors
 ///
-/// Errors surface in the middleware initialization phase. This means that, if you have logs enabled
-/// in Actix Web (using `env_logger` or other crate that exposes logs from the `log` crate), error
-/// messages will outline what is wrong with the CORS configuration in the server logs and the
-/// server will fail to start up or serve requests.
+/// Call [`Cors::validate()`] to check the configuration before starting the server. Middleware
+/// initialization always checks the configuration. If it is invalid, initialization logs the
+/// error and fails.
 ///
 /// # Example
 ///
@@ -80,7 +77,7 @@ static ALL_METHODS_SET: Lazy<HashSet<Method>> = Lazy::new(|| {
 ///     .allowed_header(header::CONTENT_TYPE)
 ///     .max_age(3600);
 ///
-/// // `cors` can now be used in `App::wrap`.
+/// // `cors` can now be used in `App::wrap()`.
 /// ```
 ///
 /// [Fetch Standard CORS protocol]: https://fetch.spec.whatwg.org/#http-cors-protocol
@@ -88,7 +85,7 @@ static ALL_METHODS_SET: Lazy<HashSet<Method>> = Lazy::new(|| {
 #[must_use]
 pub struct Cors {
     inner: Rc<Inner>,
-    error: Option<Either<HttpError, CorsError>>,
+    error: Option<CorsConfigError>,
 }
 
 impl Cors {
@@ -129,7 +126,7 @@ impl Cors {
 
     /// Resets allowed origin list to a state where any origin is accepted.
     ///
-    /// See [`Cors::allowed_origin`] for more info on allowed origins.
+    /// See [`Cors::allowed_origin()`] for more info on allowed origins.
     pub fn allow_any_origin(mut self) -> Cors {
         if let Some(cors) = cors(&mut self.inner, &self.error) {
             cors.allowed_origins = AllOrSome::All;
@@ -148,26 +145,22 @@ impl Cors {
     /// When this list is set, the client's `Origin` request header will be checked in a
     /// case-sensitive manner.
     ///
-    /// When all origins are allowed and `send_wildcard` is set, `*` will be sent in the
-    /// `Access-Control-Allow-Origin` response header. If `send_wildcard` is not set, the client's
-    /// `Origin` request header will be echoed back in the `Access-Control-Allow-Origin`
-    /// response header.
+    /// When all origins are allowed, the `Access-Control-Allow-Origin` response header echoes
+    /// the client's `Origin` request header by default. Call [`Cors::send_wildcard()`] to send `*`.
     ///
-    /// If the origin of the request doesn't match any allowed origins and at least one
-    /// `allowed_origin_fn` function is set, these functions will be used to determinate
-    /// allowed origins.
+    /// If the request origin does not match any allowed origin, the middleware checks the
+    /// functions registered with [`Cors::allowed_origin_fn()`].
     ///
     /// # Initialization Errors
     /// - If supplied origin is not valid uri
-    /// - If supplied origin is a wildcard (`*`). [`Cors::send_wildcard`] should be used instead.
+    /// - If supplied origin is a wildcard (`*`). [`Cors::send_wildcard()`] should be used instead.
     ///
     /// [Fetch Standard]: https://fetch.spec.whatwg.org/#origin-header
     pub fn allowed_origin(mut self, origin: &str) -> Cors {
         if let Some(cors) = cors(&mut self.inner, &self.error) {
             match TryInto::<Uri>::try_into(origin) {
                 Ok(_) if origin == "*" => {
-                    error!("Wildcard in `allowed_origin` is not allowed. Use `send_wildcard`.");
-                    self.error = Some(Either::Right(CorsError::WildcardOrigin));
+                    self.error = Some(CorsConfigError::WildcardOrigin);
                 }
 
                 Ok(_) => {
@@ -183,7 +176,9 @@ impl Cors {
                 }
 
                 Err(err) => {
-                    self.error = Some(Either::Left(err.into()));
+                    self.error = Some(CorsConfigError::InvalidOrigin {
+                        source: Arc::new(err.into()),
+                    });
                 }
             }
         }
@@ -191,8 +186,7 @@ impl Cors {
         self
     }
 
-    /// Determinates allowed origins by processing requests which didn't match any origins specified
-    /// in the `allowed_origin`.
+    /// Checks request origins that do not match any origin specified with [`Cors::allowed_origin()`].
     ///
     /// The function will receive two parameters, the Origin header value, and the `RequestHead` of
     /// each request, which can be used to determine whether to allow the request or not.
@@ -214,7 +208,7 @@ impl Cors {
 
     /// Resets allowed methods list to all methods.
     ///
-    /// See [`Cors::allowed_methods`] for more info on allowed methods.
+    /// See [`Cors::allowed_methods()`] for more info on allowed methods.
     pub fn allow_any_method(mut self) -> Cors {
         if let Some(cors) = cors(&mut self.inner, &self.error) {
             ALL_METHODS_SET.clone_into(&mut cors.allowed_methods);
@@ -242,7 +236,9 @@ impl Cors {
                     }
 
                     Err(err) => {
-                        self.error = Some(Either::Left(err.into()));
+                        self.error = Some(CorsConfigError::InvalidMethod {
+                            source: Arc::new(err.into()),
+                        });
                         break;
                     }
                 }
@@ -254,7 +250,7 @@ impl Cors {
 
     /// Resets allowed request header list to a state where any header is accepted.
     ///
-    /// See [`Cors::allowed_headers`] for more info on allowed request headers.
+    /// See [`Cors::allowed_headers()`] for more info on allowed request headers.
     pub fn allow_any_header(mut self) -> Cors {
         if let Some(cors) = cors(&mut self.inner, &self.error) {
             cors.allowed_headers = AllOrSome::All;
@@ -265,7 +261,7 @@ impl Cors {
 
     /// Add an allowed request header.
     ///
-    /// See [`Cors::allowed_headers`] for more info on allowed request headers.
+    /// See [`Cors::allowed_headers()`] for more info on allowed request headers.
     pub fn allowed_header<H>(mut self, header: H) -> Cors
     where
         H: TryInto<HeaderName>,
@@ -283,7 +279,11 @@ impl Cors {
                     }
                 }
 
-                Err(err) => self.error = Some(Either::Left(err.into())),
+                Err(err) => {
+                    self.error = Some(CorsConfigError::InvalidAllowedHeader {
+                        source: Arc::new(err.into()),
+                    });
+                }
             }
         }
 
@@ -316,7 +316,9 @@ impl Cors {
                         }
                     }
                     Err(err) => {
-                        self.error = Some(Either::Left(err.into()));
+                        self.error = Some(CorsConfigError::InvalidAllowedHeader {
+                            source: Arc::new(err.into()),
+                        });
                         break;
                     }
                 }
@@ -328,7 +330,7 @@ impl Cors {
 
     /// Resets exposed response header list to a state where all headers are exposed.
     ///
-    /// See [`Cors::expose_headers`] for more info on exposed response headers.
+    /// See [`Cors::expose_headers()`] for more info on exposed response headers.
     pub fn expose_any_header(mut self) -> Cors {
         if let Some(cors) = cors(&mut self.inner, &self.error) {
             cors.expose_headers = AllOrSome::All;
@@ -348,21 +350,25 @@ impl Cors {
         H: TryInto<HeaderName>,
         <H as TryInto<HeaderName>>::Error: Into<HttpError>,
     {
-        for h in headers {
-            match h.try_into() {
-                Ok(header) => {
-                    if let Some(cors) = cors(&mut self.inner, &self.error) {
+        if let Some(cors) = cors(&mut self.inner, &self.error) {
+            for h in headers {
+                match h.try_into() {
+                    Ok(header) => {
                         if cors.expose_headers.is_all() {
                             cors.expose_headers = AllOrSome::Some(HashSet::with_capacity(8));
                         }
+
                         if let AllOrSome::Some(ref mut headers) = cors.expose_headers {
                             headers.insert(header);
                         }
                     }
-                }
-                Err(err) => {
-                    self.error = Some(Either::Left(err.into()));
-                    break;
+
+                    Err(err) => {
+                        self.error = Some(CorsConfigError::InvalidExposedHeader {
+                            source: Arc::new(err.into()),
+                        });
+                        break;
+                    }
                 }
             }
         }
@@ -389,9 +395,8 @@ impl Cors {
     /// `Access-Control-Allow-Origin` response header is sent, rather than the request’s
     /// `Origin` header.
     ///
-    /// This option **CANNOT** be used in conjunction with a [credential
-    /// supported](Self::supports_credentials()) configuration. Doing so will result in an error
-    /// during server startup.
+    /// If all origins are allowed, combining this option with [`Cors::supports_credentials()`]
+    /// causes [`Cors::validate()`] and middleware initialization to fail.
     ///
     /// Defaults to disabled.
     pub fn send_wildcard(mut self) -> Cors {
@@ -407,9 +412,8 @@ impl Cors {
     /// If true, injects the `Access-Control-Allow-Credentials` header in responses. This allows
     /// cookies and credentials to be submitted across domains.
     ///
-    /// This option **CANNOT** be used in conjunction with option cannot be used in conjunction
-    /// with [wildcard origins](Self::send_wildcard()) configured. Doing so will result in an error
-    /// during server startup.
+    /// If all origins are allowed, combining this option with [`Cors::send_wildcard()`]
+    /// causes [`Cors::validate()`] and middleware initialization to fail.
     ///
     /// Defaults to disabled.
     pub fn supports_credentials(mut self) -> Cors {
@@ -488,6 +492,38 @@ impl Cors {
 
         self
     }
+
+    /// Checks the CORS configuration without consuming the builder.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error from a builder method. If all arguments are valid, returns
+    /// [`CorsConfigError::CredentialsWithWildcardOrigin`] when the configuration allows
+    /// credentials and sends a wildcard origin.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use actix_cors::Cors;
+    ///
+    /// let cors = Cors::default().allowed_origin("https://example.com");
+    /// cors.validate()?;
+    ///
+    /// # Ok::<(), actix_cors::CorsConfigError>(())
+    /// ```
+    pub fn validate(&self) -> Result<(), CorsConfigError> {
+        if let Some(err) = &self.error {
+            return Err(err.clone());
+        }
+
+        let inner = &self.inner;
+
+        if inner.supports_credentials && inner.send_wildcard && inner.allowed_origins.is_all() {
+            return Err(CorsConfigError::CredentialsWithWildcardOrigin);
+        }
+
+        Ok(())
+    }
 }
 
 impl Default for Cors {
@@ -540,24 +576,12 @@ where
     type Future = Ready<Result<Self::Transform, Self::InitError>>;
 
     fn new_transform(&self, service: S) -> Self::Future {
-        if let Some(ref err) = self.error {
-            match err {
-                Either::Left(err) => error!("{}", err),
-                Either::Right(err) => error!("{}", err),
-            }
-
+        if let Err(err) = self.validate() {
+            error!("{err}");
             return ready(Err(()));
         }
 
         let mut inner = Rc::clone(&self.inner);
-
-        if inner.supports_credentials && inner.send_wildcard && inner.allowed_origins.is_all() {
-            error!(
-                "Illegal combination of CORS options: credentials can not be supported when all \
-                    origins are allowed and `send_wildcard` is enabled."
-            );
-            return ready(Err(()));
-        }
 
         // bake allowed headers value if Some and not empty
         match inner.allowed_headers.as_ref() {
@@ -635,20 +659,94 @@ mod test {
         test::{self, TestRequest},
         HttpResponse,
     };
+    use err_report::Report;
 
     use super::*;
 
     #[test]
-    fn illegal_allow_credentials() {
-        // using the permissive defaults (all origins allowed) and adding send_wildcard
-        // and supports_credentials should error on construction
+    fn validate_reports_invalid_builder_arguments() {
+        use std::error::Error as _;
 
-        assert!(Cors::permissive()
-            .supports_credentials()
+        for (cors, message, source) in [
+            (
+                Cors::default().allowed_origin("bad origin"),
+                "Invalid allowed origin",
+                "invalid uri character",
+            ),
+            (
+                Cors::default().allowed_methods(["bad method"]),
+                "Invalid allowed method",
+                "invalid HTTP method",
+            ),
+            (
+                Cors::default().allowed_header("bad header"),
+                "Invalid allowed header",
+                "invalid HTTP header name",
+            ),
+            (
+                Cors::default().allowed_headers(["bad header"]),
+                "Invalid allowed header",
+                "invalid HTTP header name",
+            ),
+            (
+                Cors::default().expose_headers(["bad header"]),
+                "Invalid exposed header",
+                "invalid HTTP header name",
+            ),
+        ] {
+            let err = cors.validate().unwrap_err();
+
+            assert_eq!(err.to_string(), message);
+            assert!(err.source().unwrap().is::<HttpError>());
+            assert_eq!(Report::new(err).to_string(), format!("{message}: {source}"));
+
+            assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
+        }
+    }
+
+    #[test]
+    fn validate_reports_first_invalid_argument() {
+        let cors = Cors::default()
+            .allowed_origin("*")
+            .expose_headers(["bad header"]);
+
+        let err = cors.validate().unwrap_err();
+
+        assert!(matches!(err, CorsConfigError::WildcardOrigin));
+        assert_eq!(
+            Report::new(err).to_string(),
+            "Wildcard in `allowed_origin` is not allowed; use `send_wildcard`"
+        );
+
+        assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
+    }
+
+    #[test]
+    fn validate_accepts_credentials_with_an_explicit_origin() {
+        let cors = Cors::permissive()
             .send_wildcard()
-            .new_transform(test::ok_service())
-            .into_inner()
-            .is_err());
+            .allowed_origin("https://example.com");
+
+        cors.validate().unwrap();
+        cors.new_transform(test::ok_service()).into_inner().unwrap();
+    }
+
+    #[test]
+    fn illegal_allow_credentials() {
+        let cors = Cors::permissive().send_wildcard();
+
+        let err = cors.validate().unwrap_err();
+
+        assert!(matches!(
+            err,
+            CorsConfigError::CredentialsWithWildcardOrigin
+        ));
+        assert_eq!(
+            Report::new(err).to_string(),
+            "Credentials cannot be supported when all origins are allowed and `send_wildcard` is enabled"
+        );
+
+        assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
     }
 
     #[tokio::test(flavor = "local")]

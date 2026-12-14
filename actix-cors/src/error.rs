@@ -1,5 +1,61 @@
-use actix_web::{http::StatusCode, HttpResponse, ResponseError};
+use std::sync::Arc;
+
+use actix_web::{error::HttpError, http::StatusCode, HttpResponse, ResponseError};
 use derive_more::derive::{Display, Error};
+
+/// Errors returned by [`Cors::validate()`](crate::Cors::validate).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum CorsConfigError {
+    /// The argument to [`Cors::allowed_origin()`](crate::Cors::allowed_origin) is not a valid URI.
+    InvalidOrigin {
+        /// Source of the URI error.
+        source: Arc<HttpError>,
+    },
+
+    /// The argument to [`Cors::allowed_origin()`](crate::Cors::allowed_origin) is the wildcard (`*`).
+    WildcardOrigin,
+
+    /// An allowed method is invalid.
+    InvalidMethod {
+        /// Source of the method error.
+        source: Arc<HttpError>,
+    },
+
+    /// An allowed request header name is invalid.
+    InvalidAllowedHeader {
+        /// Source of the header name error.
+        source: Arc<HttpError>,
+    },
+
+    /// An exposed response header name is invalid.
+    InvalidExposedHeader {
+        /// Source of the header name error.
+        source: Arc<HttpError>,
+    },
+
+    /// All origins are allowed and both [`Cors::send_wildcard()`](crate::Cors::send_wildcard)
+    /// and [`Cors::supports_credentials()`](crate::Cors::supports_credentials) are enabled.
+    CredentialsWithWildcardOrigin,
+}
+
+impl_more::impl_display_enum! {
+    CorsConfigError:
+    InvalidOrigin { .. } => "Invalid allowed origin",
+    WildcardOrigin => "Wildcard in `allowed_origin` is not allowed; use `send_wildcard`",
+    InvalidMethod { .. } => "Invalid allowed method",
+    InvalidAllowedHeader { .. } => "Invalid allowed header",
+    InvalidExposedHeader { .. } => "Invalid exposed header",
+    CredentialsWithWildcardOrigin => "Credentials cannot be supported when all origins are allowed and `send_wildcard` is enabled",
+}
+
+impl_more::impl_error_enum! {
+    CorsConfigError:
+    InvalidOrigin { source } => source.as_ref(),
+    InvalidMethod { source } => source.as_ref(),
+    InvalidAllowedHeader { source } => source.as_ref(),
+    InvalidExposedHeader { source } => source.as_ref(),
+}
 
 /// Errors that can occur when processing CORS guarded requests.
 #[derive(Debug, Clone, Display, Error)]
