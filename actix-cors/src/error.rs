@@ -1,5 +1,38 @@
-use actix_web::{http::StatusCode, HttpResponse, ResponseError};
+use std::sync::Arc;
+
+use actix_web::{error::HttpError, http::StatusCode, HttpResponse, ResponseError};
 use derive_more::derive::{Display, Error};
+
+/// Errors returned by [`Cors::validate`](crate::Cors::validate).
+#[derive(Debug, Clone, Display, Error)]
+#[non_exhaustive]
+pub enum CorsConfigError {
+    /// The argument to `allowed_origin` is not a valid URI.
+    #[display("Invalid allowed origin: {_0}")]
+    InvalidOrigin(#[error(source)] Arc<HttpError>),
+
+    /// The argument to `allowed_origin` is the wildcard (`*`).
+    #[display("Wildcard in `allowed_origin` is not allowed. Use `send_wildcard`.")]
+    WildcardOrigin,
+
+    /// An allowed method is invalid.
+    #[display("Invalid allowed method: {_0}")]
+    InvalidMethod(#[error(source)] Arc<HttpError>),
+
+    /// An allowed request header name is invalid.
+    #[display("Invalid allowed header: {_0}")]
+    InvalidAllowedHeader(#[error(source)] Arc<HttpError>),
+
+    /// An exposed response header name is invalid.
+    #[display("Invalid exposed header: {_0}")]
+    InvalidExposedHeader(#[error(source)] Arc<HttpError>),
+
+    /// All origins are allowed and both `send_wildcard` and `supports_credentials` are enabled.
+    #[display(
+        "Credentials cannot be supported when all origins are allowed and `send_wildcard` is enabled."
+    )]
+    CredentialsWithWildcardOrigin,
+}
 
 /// Errors that can occur when processing CORS guarded requests.
 #[derive(Debug, Clone, Display, Error)]
