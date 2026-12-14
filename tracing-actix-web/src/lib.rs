@@ -292,11 +292,13 @@ mod middleware;
 mod request_id;
 mod root_span;
 mod root_span_builder;
+mod trace_context;
 
 pub use middleware::{StreamSpan, TracingLogger};
 pub use request_id::RequestId;
 pub use root_span::RootSpan;
 pub use root_span_builder::{DefaultRootSpanBuilder, RootSpanBuilder};
+pub use trace_context::{ExtractedTraceContext, NoopTraceContext, TraceContext};
 // Re-exporting the `Level` enum since it's used in our `root_span!` macro
 pub use tracing::Level;
 

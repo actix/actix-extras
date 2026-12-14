@@ -89,9 +89,8 @@ macro_rules! root_span {
             let connection_info = $request.connection_info();
             let request_id = $crate::root_span_macro::private::get_request_id($request);
 
-            // Extract trace_id from incoming request headers (e.g. traceparent)
-            // BEFORE creating the span, so it is available in on_new_span.
-            let __otel_trace_id = $crate::root_span_macro::private::extract_otel_trace_id(&$request);
+            // Read trace_id before creating the span, so it is available in on_new_span.
+            let __trace_id = $crate::root_span_macro::private::extract_trace_id(&$request);
 
             // Two inner_span arms: one pre-populates trace_id when a remote parent
             // is found in the request headers; the other leaves it Empty for later.
@@ -168,7 +167,7 @@ macro_rules! root_span {
                 };
             }
 
-            let span = make_span!($lvl, __otel_trace_id);
+            let span = make_span!($lvl, __trace_id);
             std::mem::drop(connection_info);
 
             // Previously, this line was instrumented with an opentelemetry-specific feature
@@ -201,7 +200,11 @@ pub mod private {
 
     #[doc(hidden)]
     #[allow(unused_variables)]
-    pub fn extract_otel_trace_id(req: &ServiceRequest) -> Option<String> {
+    pub fn extract_trace_id(req: &ServiceRequest) -> Option<String> {
+        if let Some(trace_id) = crate::trace_context::extract_trace_id(req) {
+            return Some(trace_id);
+        }
+
         #[cfg(any(
             feature = "opentelemetry_0_13",
             feature = "opentelemetry_0_14",

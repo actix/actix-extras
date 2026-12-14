@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.0
+
+- Add a backend-neutral `TraceContext` hook to attach distributed tracing context to root spans.
+
 ## 0.7.26
 
 - Support OpenTelemetry 0.33.
