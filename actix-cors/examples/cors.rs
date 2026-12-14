@@ -13,7 +13,7 @@ async fn main() -> std::io::Result<()> {
         )
         .init();
 
-    tracing::info!("starting HTTP server at http://localhost:8080");
+    tracing::info!("Starting HTTP server at http://localhost:8080");
 
     HttpServer::new(move || {
         App::new()
