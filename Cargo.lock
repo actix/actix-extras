@@ -26,6 +26,7 @@ dependencies = [
  "actix-web",
  "derive_more",
  "env_logger",
+ "err-report",
  "futures-util",
  "impl-more",
  "log",

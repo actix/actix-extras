@@ -659,6 +659,7 @@ mod test {
         test::{self, TestRequest},
         HttpResponse,
     };
+    use err_report::Report;
 
     use super::*;
 
@@ -666,31 +667,38 @@ mod test {
     fn validate_reports_invalid_builder_arguments() {
         use std::error::Error as _;
 
-        for (cors, message) in [
+        for (cors, message, source) in [
             (
                 Cors::default().allowed_origin("bad origin"),
                 "Invalid allowed origin",
+                "invalid uri character",
             ),
             (
                 Cors::default().allowed_methods(["bad method"]),
                 "Invalid allowed method",
+                "invalid HTTP method",
             ),
             (
                 Cors::default().allowed_header("bad header"),
                 "Invalid allowed header",
+                "invalid HTTP header name",
             ),
             (
                 Cors::default().allowed_headers(["bad header"]),
                 "Invalid allowed header",
+                "invalid HTTP header name",
             ),
             (
                 Cors::default().expose_headers(["bad header"]),
                 "Invalid exposed header",
+                "invalid HTTP header name",
             ),
         ] {
             let err = cors.validate().unwrap_err();
+
             assert_eq!(err.to_string(), message);
             assert!(err.source().unwrap().is::<HttpError>());
+            assert_eq!(Report::new(err).to_string(), format!("{message}: {source}"));
 
             assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
         }
@@ -702,10 +710,14 @@ mod test {
             .allowed_origin("*")
             .expose_headers(["bad header"]);
 
-        assert!(matches!(
-            cors.validate(),
-            Err(CorsConfigError::WildcardOrigin)
-        ));
+        let err = cors.validate().unwrap_err();
+
+        assert!(matches!(err, CorsConfigError::WildcardOrigin));
+        assert_eq!(
+            Report::new(err).to_string(),
+            "Wildcard in `allowed_origin` is not allowed; use `send_wildcard`"
+        );
+
         assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
     }
 
@@ -723,10 +735,16 @@ mod test {
     fn illegal_allow_credentials() {
         let cors = Cors::permissive().send_wildcard();
 
+        let err = cors.validate().unwrap_err();
+
         assert!(matches!(
-            cors.validate(),
-            Err(CorsConfigError::CredentialsWithWildcardOrigin)
+            err,
+            CorsConfigError::CredentialsWithWildcardOrigin
         ));
+        assert_eq!(
+            Report::new(err).to_string(),
+            "Credentials cannot be supported when all origins are allowed and `send_wildcard` is enabled"
+        );
 
         assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
     }
