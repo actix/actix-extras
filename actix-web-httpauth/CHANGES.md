@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Use `tracing` for `BasicAuth` extraction errors and fall back to `log` when no subscriber is installed.
+- Use `tracing` for `BasicAuth` extraction failures and include the error and its sources in the `error` field.
 - Separate attributes in Bearer `WWW-Authenticate` challenges with commas, per RFC 6750.
 - Use `std::future::{ready, Ready}` instead of `actix-utils` types.
 - Minimum supported Rust version (MSRV) is now 1.89.

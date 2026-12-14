@@ -37,7 +37,7 @@ async fn main() -> std::io::Result<()> {
     // have its value override the `settings.actix.hosts` setting:
     Settings::override_field_with_env_var(&mut settings.actix.hosts, "APPLICATION__HOSTS")?;
 
-    init_tracing(&settings);
+    init_logger(&settings);
 
     HttpServer::new({
         // clone settings into each worker thread
@@ -62,7 +62,7 @@ async fn main() -> std::io::Result<()> {
     .await
 }
 
-fn init_tracing(settings: &Settings) {
+fn init_logger(settings: &Settings) {
     if !settings.actix.enable_log {
         return;
     }

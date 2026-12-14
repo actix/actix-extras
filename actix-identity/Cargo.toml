@@ -22,9 +22,10 @@ actix-session = "0.12"
 actix-web = { version = "4", default-features = false, features = ["cookies", "secure-cookies"] }
 
 derive_more = { version = "2", features = ["display", "error", "from"] }
+err-report = "0.1"
 futures-core = "0.3.17"
 serde = { version = "1", features = ["derive"] }
-tracing = { version = "0.1.44", default-features = false, features = ["log"] }
+tracing = "0.1"
 
 [dev-dependencies]
 actix-http = "3"

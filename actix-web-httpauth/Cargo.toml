@@ -21,10 +21,11 @@ all-features = true
 actix-web = { version = "4.12.1", default-features = false }
 
 base64 = "0.23"
+err-report = "0.1"
 futures-core = "0.3.17"
 futures-util = { version = "0.3.17", default-features = false, features = ["std"] }
 pin-project-lite = "0.2.17"
-tracing = { version = "0.1.44", default-features = false, features = ["log"] }
+tracing = "0.1"
 
 [dev-dependencies]
 awc = { version = "3", default-features = false }

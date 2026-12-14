@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Use `tracing-subscriber` in the identity example.
+- Include the error and its sources in the `error` field for identity and session policy failures.
 
 ## 0.10.0
 

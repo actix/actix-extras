@@ -26,9 +26,10 @@ redis-rustls = ["redis/tokio-rustls-comp"]
 actix-web = { version = "4", default-features = false, features = ["cookies"] }
 
 derive_more = { version = "2", features = ["display", "error", "from"] }
+err-report = "0.1"
 redis = { version = "1", default-features = false, features = ["tokio-comp"] }
 time = "0.3"
-tracing = { version = "0.1.44", default-features = false, features = ["log"] }
+tracing = "0.1"
 
 # session
 actix-session = { version = "0.12", optional = true }

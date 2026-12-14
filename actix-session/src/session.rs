@@ -269,8 +269,10 @@ impl Session {
         self.remove(key)
             .map(|value| match serde_json::from_value::<T>(value.clone()) {
                 Ok(val) => Ok(val),
-                Err(_err) => {
+                Err(err) => {
+                    // The full deserialization error can contain the session value.
                     tracing::debug!(
+                        error = ?err.classify(),
                         "Removed value (key: {}) could not be deserialized as {}",
                         key,
                         std::any::type_name::<T>()

@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- Use `tracing` for rate limiter diagnostics and fall back to `log` when no subscriber is installed.
-- Omit the Redis URL from the example's startup message to avoid logging credentials.
+- Use `tracing` for rate limiter diagnostics and include the error and its sources in the `error` field.
 
 ## 0.7.1
 

@@ -13,6 +13,7 @@ use actix_web::{
     HttpResponse,
 };
 use anyhow::Context;
+use err_report::Report;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -350,6 +351,7 @@ fn extract_session_key(req: &ServiceRequest, config: &CookieConfiguration) -> Op
         Ok(session_key) => Some(session_key),
         Err(err) => {
             tracing::warn!(
+                error = %Report::new(&err),
                 error.message = %err,
                 error.cause_chain = ?err,
                 "Invalid session key, ignoring."
@@ -388,6 +390,7 @@ async fn load_session_state<Store: SessionStore>(
             Err(err) => match err {
                 LoadError::Deserialization(err) => {
                     tracing::warn!(
+                        error = %Report::new(&*err),
                         error.message = %err,
                         error.cause_chain = ?err,
                         "Invalid session state, creating a new empty session."

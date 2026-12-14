@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an `error` field to session and Redis error events. `Session::remove_as` reports only the error category to keep session values private.
+
 ## 0.12.0
 
 - Session state is now stored as JSON values rather than JSON strings, avoiding double serialization in storage backends. The stored session-state format is versioned and older sessions are automatically migrated when loaded.

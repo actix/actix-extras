@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an `error` field to events emitted by the `emit_event_on_error` feature.
+
 ## 0.7.26
 
 - Support OpenTelemetry 0.33.

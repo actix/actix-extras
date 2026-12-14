@@ -10,6 +10,7 @@ use actix_web::{
     http::StatusCode,
     web, Error, HttpResponse,
 };
+use err_report::Report;
 
 use crate::{Error as LimitationError, Limiter};
 
@@ -88,14 +89,14 @@ where
             if let Err(err) = status {
                 match err {
                     LimitationError::LimitExceeded(_) => {
-                        tracing::warn!(%key, "Rate limit exceeded");
+                        tracing::warn!(%key, error = %Report::new(&err), "Rate limit exceeded");
 
                         Ok(req.into_response(
                             HttpResponse::new(StatusCode::TOO_MANY_REQUESTS).map_into_right_body(),
                         ))
                     }
-                    LimitationError::Client(err) => {
-                        tracing::error!(error = %err, "Redis request failed");
+                    LimitationError::Client(_) => {
+                        tracing::error!(error = %Report::new(&err), "Redis request failed");
 
                         Ok(req.into_response(
                             HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR)
@@ -103,7 +104,7 @@ where
                         ))
                     }
                     _ => {
-                        tracing::error!(error = %err, "Failed to count requests");
+                        tracing::error!(error = %Report::new(&err), "Failed to count requests");
 
                         Ok(req.into_response(
                             HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR)
