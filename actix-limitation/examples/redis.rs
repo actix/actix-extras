@@ -20,6 +20,8 @@ use std::{
 
 use actix_limitation::{Limiter, RateLimiter};
 use actix_web::{dev::ServiceRequest, get, middleware, web, App, HttpServer, Responder};
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::EnvFilter;
 
 const LIMIT: usize = 5;
 const PERIOD: Duration = Duration::from_secs(10);
@@ -41,10 +43,17 @@ async fn index(served: web::Data<Served>) -> impl Responder {
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::builder()
+                .with_default_directive(LevelFilter::INFO.into())
+                .from_env_lossy(),
+        )
+        .init();
 
     let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| DEFAULT_REDIS_URL.to_owned());
-    log::info!("rate limiting via Redis at {redis_url}");
+
+    tracing::info!("Using Redis for rate limiting");
 
     // `build` parses the URL without connecting; Redis connection errors occur on request handling.
     let limiter = Limiter::builder(redis_url)
@@ -60,7 +69,7 @@ async fn main() -> std::io::Result<()> {
     let limiter = web::Data::new(limiter);
     let served = web::Data::new(Served::default());
 
-    log::info!("starting HTTP server at http://localhost:8080");
+    tracing::info!("Starting HTTP server at http://localhost:8080");
 
     HttpServer::new(move || {
         App::new()

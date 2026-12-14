@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Configure `tracing-subscriber` in the example without changing `RUST_LOG`.
 - Minimum supported Rust version (MSRV) is now 1.89.
 
 ## 0.10.0

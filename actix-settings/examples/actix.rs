@@ -37,7 +37,7 @@ async fn main() -> std::io::Result<()> {
     // have its value override the `settings.actix.hosts` setting:
     Settings::override_field_with_env_var(&mut settings.actix.hosts, "APPLICATION__HOSTS")?;
 
-    init_logger(&settings);
+    init_tracing(&settings);
 
     HttpServer::new({
         // clone settings into each worker thread
@@ -62,21 +62,17 @@ async fn main() -> std::io::Result<()> {
     .await
 }
 
-/// Initialize the logging infrastructure.
-fn init_logger(settings: &Settings) {
+fn init_tracing(settings: &Settings) {
     if !settings.actix.enable_log {
         return;
     }
 
-    std::env::set_var(
-        "RUST_LOG",
-        match settings.actix.mode {
-            Mode::Development => "actix_web=debug",
-            Mode::Production => "actix_web=info",
-        },
-    );
-
     std::env::set_var("RUST_BACKTRACE", "1");
 
-    env_logger::init();
+    tracing_subscriber::fmt()
+        .with_env_filter(match settings.actix.mode {
+            Mode::Development => "actix_web=debug",
+            Mode::Production => "actix_web=info",
+        })
+        .init();
 }

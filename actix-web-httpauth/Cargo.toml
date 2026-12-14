@@ -23,8 +23,8 @@ actix-web = { version = "4.12.1", default-features = false }
 base64 = "0.23"
 futures-core = "0.3.17"
 futures-util = { version = "0.3.17", default-features = false, features = ["std"] }
-log = "0.4"
 pin-project-lite = "0.2.17"
+tracing = { version = "0.1.44", default-features = false, features = ["log"] }
 
 [dev-dependencies]
 awc = { version = "3", default-features = false }
@@ -33,7 +33,6 @@ actix-service = "2"
 actix-web = { version = "4.1", default-features = false, features = ["macros"] }
 tokio = { version = "1.51", features = ["macros", "rt"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing = "0.1.44"
 
 [lints]
 workspace = true

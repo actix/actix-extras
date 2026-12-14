@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use `tracing` for rate limiter diagnostics and fall back to `log` when no subscriber is installed.
+- Omit the Redis URL from the example's startup message to avoid logging credentials.
+
 ## 0.7.1
 
 - Add `MemoryStore` and `MemoryStoreBuilder` types.

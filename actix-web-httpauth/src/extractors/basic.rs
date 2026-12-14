@@ -106,7 +106,7 @@ impl FromRequest for BasicAuth {
             Authorization::<Basic>::parse(req)
                 .map(|auth| BasicAuth(auth.into_scheme()))
                 .map_err(|err| {
-                    log::debug!("`BasicAuth` extract error: {}", err);
+                    tracing::debug!(error = %err, "Failed to extract `BasicAuth`");
 
                     let challenge = req
                         .app_data::<Config>()

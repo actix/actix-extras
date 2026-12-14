@@ -26,18 +26,18 @@ redis-rustls = ["redis/tokio-rustls-comp"]
 actix-web = { version = "4", default-features = false, features = ["cookies"] }
 
 derive_more = { version = "2", features = ["display", "error", "from"] }
-log = "0.4"
 redis = { version = "1", default-features = false, features = ["tokio-comp"] }
 time = "0.3"
+tracing = { version = "0.1.44", default-features = false, features = ["log"] }
 
 # session
 actix-session = { version = "0.12", optional = true }
 
 [dev-dependencies]
 actix-web = "4"
-env_logger = "0.11"
 static_assertions = "1"
 tokio = { version = "1.51", features = ["macros", "rt"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 
 [lints]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use `tracing-subscriber` in the identity example.
+
 ## 0.10.0
 
 - Update `actix-session` dependency to `0.12`.
