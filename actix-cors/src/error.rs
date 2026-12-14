@@ -3,17 +3,17 @@ use std::sync::Arc;
 use actix_web::{error::HttpError, http::StatusCode, HttpResponse, ResponseError};
 use derive_more::derive::{Display, Error};
 
-/// Errors returned by [`Cors::validate`](crate::Cors::validate).
+/// Errors returned by [`Cors::validate()`](crate::Cors::validate).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum CorsConfigError {
-    /// The argument to `allowed_origin` is not a valid URI.
+    /// The argument to [`Cors::allowed_origin()`](crate::Cors::allowed_origin) is not a valid URI.
     InvalidOrigin {
         /// Source of the URI error.
         source: Arc<HttpError>,
     },
 
-    /// The argument to `allowed_origin` is the wildcard (`*`).
+    /// The argument to [`Cors::allowed_origin()`](crate::Cors::allowed_origin) is the wildcard (`*`).
     WildcardOrigin,
 
     /// An allowed method is invalid.
@@ -34,7 +34,8 @@ pub enum CorsConfigError {
         source: Arc<HttpError>,
     },
 
-    /// All origins are allowed and both `send_wildcard` and `supports_credentials` are enabled.
+    /// All origins are allowed and both [`Cors::send_wildcard()`](crate::Cors::send_wildcard)
+    /// and [`Cors::supports_credentials()`](crate::Cors::supports_credentials) are enabled.
     CredentialsWithWildcardOrigin,
 }
 
