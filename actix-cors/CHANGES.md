@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use `tracing` for diagnostics, write messages in sentence case, and fall back to `log` when no subscriber is installed.
 - Add `Cors::validate()` and `CorsConfigError` to check CORS configuration before middleware initialization.
 - Preserve the first configuration error when `Cors::expose_headers()` receives an invalid header name.
 - Use `std::future::{ready, Ready}` instead of `actix-utils` types.

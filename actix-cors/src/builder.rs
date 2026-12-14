@@ -15,7 +15,6 @@ use actix_web::{
     },
     Error, Result,
 };
-use log::error;
 use once_cell::sync::Lazy;
 use smallvec::smallvec;
 
@@ -577,7 +576,7 @@ where
 
     fn new_transform(&self, service: S) -> Self::Future {
         if let Err(err) = self.validate() {
-            error!("{err}");
+            tracing::error!("{err}");
             return ready(Err(()));
         }
 
@@ -618,7 +617,7 @@ where
 {
     debug_assert!(
         !val_set.is_empty(),
-        "only call `intersperse_header_values` when set is not empty"
+        "Only call `intersperse_header_values` when set is not empty"
     );
 
     val_set
