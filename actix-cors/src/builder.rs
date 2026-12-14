@@ -179,7 +179,9 @@ impl Cors {
                 }
 
                 Err(err) => {
-                    self.error = Some(CorsConfigError::InvalidOrigin(Arc::new(err.into())));
+                    self.error = Some(CorsConfigError::InvalidOrigin {
+                        source: Arc::new(err.into()),
+                    });
                 }
             }
         }
@@ -238,7 +240,9 @@ impl Cors {
                     }
 
                     Err(err) => {
-                        self.error = Some(CorsConfigError::InvalidMethod(Arc::new(err.into())));
+                        self.error = Some(CorsConfigError::InvalidMethod {
+                            source: Arc::new(err.into()),
+                        });
                         break;
                     }
                 }
@@ -280,7 +284,9 @@ impl Cors {
                 }
 
                 Err(err) => {
-                    self.error = Some(CorsConfigError::InvalidAllowedHeader(Arc::new(err.into())));
+                    self.error = Some(CorsConfigError::InvalidAllowedHeader {
+                        source: Arc::new(err.into()),
+                    });
                 }
             }
         }
@@ -314,8 +320,9 @@ impl Cors {
                         }
                     }
                     Err(err) => {
-                        self.error =
-                            Some(CorsConfigError::InvalidAllowedHeader(Arc::new(err.into())));
+                        self.error = Some(CorsConfigError::InvalidAllowedHeader {
+                            source: Arc::new(err.into()),
+                        });
                         break;
                     }
                 }
@@ -361,8 +368,9 @@ impl Cors {
                     }
 
                     Err(err) => {
-                        self.error =
-                            Some(CorsConfigError::InvalidExposedHeader(Arc::new(err.into())));
+                        self.error = Some(CorsConfigError::InvalidExposedHeader {
+                            source: Arc::new(err.into()),
+                        });
                         break;
                     }
                 }
@@ -662,15 +670,34 @@ mod test {
 
     #[test]
     fn validate_reports_invalid_builder_arguments() {
-        for cors in [
-            Cors::default().allowed_origin("*"),
-            Cors::default().allowed_origin("bad origin"),
-            Cors::default().allowed_methods(["bad method"]),
-            Cors::default().allowed_header("bad header"),
-            Cors::default().allowed_headers(["bad header"]),
-            Cors::default().expose_headers(["bad header"]),
+        use std::error::Error as _;
+
+        for (cors, message) in [
+            (
+                Cors::default().allowed_origin("bad origin"),
+                "Invalid allowed origin",
+            ),
+            (
+                Cors::default().allowed_methods(["bad method"]),
+                "Invalid allowed method",
+            ),
+            (
+                Cors::default().allowed_header("bad header"),
+                "Invalid allowed header",
+            ),
+            (
+                Cors::default().allowed_headers(["bad header"]),
+                "Invalid allowed header",
+            ),
+            (
+                Cors::default().expose_headers(["bad header"]),
+                "Invalid exposed header",
+            ),
         ] {
-            assert!(cors.validate().is_err(), "{cors:?}");
+            let err = cors.validate().unwrap_err();
+            assert_eq!(err.to_string(), message);
+            assert!(err.source().unwrap().is::<HttpError>());
+
             assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
         }
     }
@@ -685,6 +712,7 @@ mod test {
             cors.validate(),
             Err(CorsConfigError::WildcardOrigin)
         ));
+        assert!(cors.new_transform(test::ok_service()).into_inner().is_err());
     }
 
     #[test]

@@ -27,6 +27,7 @@ dependencies = [
  "derive_more",
  "env_logger",
  "futures-util",
+ "impl-more",
  "log",
  "once_cell",
  "regex",
