@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `error_handler` to `basic::Config` and `bearer::Config` for customizing the response when extraction fails.
+- `BasicAuth` and `BearerAuth` extractors now use `actix_web::Error` as their `FromRequest::Error` type.
 - Separate attributes in Bearer `WWW-Authenticate` challenges with commas, per RFC 6750.
 - Use `std::future::{ready, Ready}` instead of `actix-utils` types.
 - Minimum supported Rust version (MSRV) is now 1.89.
