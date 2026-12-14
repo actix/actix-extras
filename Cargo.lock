@@ -25,15 +25,15 @@ version = "0.7.2"
 dependencies = [
  "actix-web",
  "derive_more",
- "env_logger",
  "err-report",
  "futures-util",
  "impl-more",
- "log",
  "once_cell",
  "regex",
  "smallvec",
  "tokio",
+ "tracing",
+ "tracing-subscriber 0.3.23",
 ]
 
 [[package]]

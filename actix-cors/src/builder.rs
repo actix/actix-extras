@@ -15,7 +15,6 @@ use actix_web::{
     },
     Error, Result,
 };
-use log::error;
 use once_cell::sync::Lazy;
 use smallvec::smallvec;
 
@@ -577,7 +576,7 @@ where
 
     fn new_transform(&self, service: S) -> Self::Future {
         if let Err(err) = self.validate() {
-            error!("{err}");
+            tracing::error!("{err}");
             return ready(Err(()));
         }
 
