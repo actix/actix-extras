@@ -3,10 +3,13 @@
 ## Unreleased
 
 - Include the error and its sources in the `error` field for configuration and origin validation failures.
-- Use `tracing` for diagnostics and write messages in sentence case.
-- Add `Cors::validate()` and `CorsConfigError` to check CORS configuration before middleware initialization.
-- Preserve the first configuration error when `Cors::expose_headers()` receives an invalid header name.
+
+## 0.7.3
+
+- Add `Cors::validate()` method to check CORS configuration before middleware initialization.
+- Add `CorsConfigError` type.
 - Use `std::future::{ready, Ready}` instead of `actix-utils` types.
+- Migrate to `tracing` for diagnostics.
 - Minimum supported Rust version (MSRV) is now 1.89.
 
 ## 0.7.2
