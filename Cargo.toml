@@ -12,6 +12,7 @@ members = [
     "actix-ws",
     "russe",
     "tracing-actix-web",
+    "tracing-actix-web-opentelemetry",
 ]
 
 [workspace.package]
