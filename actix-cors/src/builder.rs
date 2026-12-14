@@ -617,7 +617,7 @@ where
 {
     debug_assert!(
         !val_set.is_empty(),
-        "only call `intersperse_header_values` when set is not empty"
+        "Only call `intersperse_header_values` when set is not empty"
     );
 
     val_set
