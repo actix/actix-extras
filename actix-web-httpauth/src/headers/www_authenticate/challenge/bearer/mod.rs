@@ -36,12 +36,25 @@ mod tests {
             .error(Error::InsufficientScope)
             .error_description("more scope required")
             .error_uri("http://example.org")
+            .resource_metadata("https://example.org/.well-known/oauth-protected-resource")
             .finish();
         assert_eq!(
             b.to_string(),
             "Bearer realm=\"example \\\"api\\\"\", scope=\"openid profile email\", \
              error=\"insufficient_scope\", error_description=\"more scope required\", \
-             error_uri=\"http://example.org\""
+             error_uri=\"http://example.org\", \
+             resource_metadata=\"https://example.org/.well-known/oauth-protected-resource\""
+        );
+    }
+
+    #[test]
+    fn resource_metadata_only() {
+        let b = Bearer::build()
+            .resource_metadata("https://resource.example.com/.well-known/oauth-protected-resource")
+            .finish();
+        assert_eq!(
+            b.to_string(),
+            "Bearer resource_metadata=\"https://resource.example.com/.well-known/oauth-protected-resource\""
         );
     }
 

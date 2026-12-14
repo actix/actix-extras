@@ -6,7 +6,7 @@ use super::{Bearer, Error};
 ///
 /// It is up to implementor to fill all required fields, neither this `Builder` nor [`Bearer`]
 /// provide any validation.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BearerBuilder(Bearer);
 
 impl BearerBuilder {
@@ -61,6 +61,20 @@ impl BearerBuilder {
         T: Into<Cow<'static, str>>,
     {
         self.0.error_uri = Some(value.into());
+        self
+    }
+
+    /// Provides the `resource_metadata` attribute, as defined in [RFC 9728 §5.1].
+    ///
+    /// The value is the URL of the protected resource's metadata document. It is up to
+    /// implementor to provide a properly-formed absolute URL.
+    ///
+    /// [RFC 9728 §5.1]: https://www.rfc-editor.org/info/rfc9728/#section-5.1
+    pub fn resource_metadata<T>(mut self, value: T) -> Self
+    where
+        T: Into<Cow<'static, str>>,
+    {
+        self.0.resource_metadata = Some(value.into());
         self
     }
 
