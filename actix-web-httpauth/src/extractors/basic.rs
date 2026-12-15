@@ -6,6 +6,7 @@ use std::{
 };
 
 use actix_web::{dev::Payload, http::header::Header, FromRequest, HttpRequest};
+use err_report::Report;
 
 use super::{config::AuthExtractorConfig, errors::AuthenticationError};
 use crate::headers::{
@@ -106,7 +107,7 @@ impl FromRequest for BasicAuth {
             Authorization::<Basic>::parse(req)
                 .map(|auth| BasicAuth(auth.into_scheme()))
                 .map_err(|err| {
-                    log::debug!("`BasicAuth` extract error: {}", err);
+                    tracing::debug!(error = %Report::new(&err), "Failed to extract `BasicAuth`");
 
                     let challenge = req
                         .app_data::<Config>()

@@ -99,13 +99,14 @@ opentelemetry_0_33 = [
     "opentelemetry_0_33_pkg",
     "tracing-opentelemetry_0_34_pkg",
 ]
-emit_event_on_error = []
+emit_event_on_error = ["dep:err-report"]
 uuid_v7 = ["uuid/v7"]
 
 [dependencies]
 actix-web = { version = "4", default-features = false }
+err-report = { version = "0.1", optional = true }
 pin-project-lite = "0.2"
-tracing = "0.1.44"
+tracing = "0.1"
 uuid = { version = "1.23", features = ["v4"] }
 mutually_exclusive_features = "0.1"
 opentelemetry_0_13_pkg = { package = "opentelemetry", version = "0.13", optional = true }

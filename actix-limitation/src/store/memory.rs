@@ -104,10 +104,9 @@ impl MemoryStore {
                 if warn {
                     state.capacity_warned_at = Some(now);
 
-                    log::warn!(
-                        "actix-limitation: in-memory store is at its {} key capacity; new \
-                         keys are not being rate limited",
+                    tracing::warn!(
                         max_keys,
+                        "The in-memory store is full; new keys are not rate limited"
                     );
                 }
 
@@ -202,9 +201,9 @@ impl MemoryStoreBuilder {
     /// Builds the configured [`MemoryStore`] and logs a warning that counters are process-local.
     #[must_use]
     pub fn build(self) -> MemoryStore {
-        log::warn!(
-            "actix-limitation: using the in-memory store; rate limit counters are process-local \
-             and are not shared between instances or preserved across restarts"
+        tracing::warn!(
+            "The in-memory store keeps rate limit counters in this process only; \
+             counters are not shared between instances or preserved across restarts"
         );
 
         MemoryStore {

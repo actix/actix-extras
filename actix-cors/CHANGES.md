@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include the error and its sources in the `error` field for configuration and origin validation failures.
+
 ## 0.7.3
 
 - Add `Cors::validate()` method to check CORS configuration before middleware initialization.

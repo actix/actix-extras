@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use `tracing` for rate limiter diagnostics and include the error and its sources in the `error` field.
+
 ## 0.7.1
 
 - Add `MemoryStore` and `MemoryStoreBuilder` types.
