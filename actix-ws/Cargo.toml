@@ -38,7 +38,7 @@ actix-web = "4.12"
 err-report = "0.1"
 futures-util = { version = "0.3.17", default-features = false, features = ["std", "sink"] }
 tokio = { version = "1.52", features = ["sync", "rt", "macros"] }
-tracing = "0.1.44"
+tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [[example]]
