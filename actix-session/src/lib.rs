@@ -26,9 +26,8 @@
 //! **storage backend** to create/delete/update the session state based on the operations performed
 //! against the active [`Session`].
 //!
-//! `actix-session` provides some built-in storage backends: ([`CookieSessionStore`],
-//! [`RedisSessionStore`]) - you can create a custom storage backend by implementing the
-//! [`SessionStore`] trait.
+//! `actix-session` can store session state in a cookie, in memory, or in Redis. You can also
+//! implement the [`SessionStore`] trait to use a custom storage backend.
 //!
 //! Further reading on sessions:
 //! - [RFC 6265](https://www.rfc-editor.org/info/rfc6265);
@@ -103,6 +102,17 @@
 //!   cargo add actix-session --features=cookie-session
 //!   ```
 //!
+//! - an in-memory backend, [`MemorySessionStore`], using the `memory-session` feature flag.
+//!
+//!   ```console
+//!   cargo add actix-session --features=memory-session
+//!   ```
+//!
+//!   Create the store once outside `HttpServer::new` and clone it for each worker. Sessions
+//!   belong to one process and are lost on restart. The store removes expired sessions on each
+//!   operation. At capacity (10,000 sessions by default), it evicts the session that expires
+//!   first to make room for a new session.
+//!
 //! - a Redis-based backend via the [`redis`] crate, [`RedisSessionStore`], using the
 //!   `redis-session` feature flag.
 //!
@@ -126,8 +136,10 @@
 //! You can implement your own session storage backend using the [`SessionStore`] trait.
 //!
 //! [`SessionStore`]: storage::SessionStore
-//! [`CookieSessionStore`]: storage::CookieSessionStore
-//! [`RedisSessionStore`]: storage::RedisSessionStore
+//! [`CookieSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.CookieSessionStore.html
+//! [`MemorySessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.MemorySessionStore.html
+//! [`RedisSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.RedisSessionStore.html
+//! [`redis`]: https://docs.rs/redis
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

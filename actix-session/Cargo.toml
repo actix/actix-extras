@@ -19,6 +19,7 @@ all-features = true
 [features]
 default = []
 cookie-session = []
+memory-session = []
 redis-session = ["dep:redis"]
 redis-session-native-tls = ["redis-session", "redis/tokio-native-tls-comp"]
 redis-session-rustls = ["redis-session", "redis/tokio-rustls-comp"]
@@ -41,10 +42,10 @@ redis = { version = "1", default-features = false, features = ["tokio-comp", "co
 deadpool-redis = { version = "0.23", optional = true }
 
 [dev-dependencies]
-actix-session = { path = ".", features = ["cookie-session", "redis-session"] }
+actix-session = { path = ".", features = ["cookie-session", "memory-session", "redis-session"] }
 actix-test = "0.1"
 actix-web = { version = "4", default-features = false, features = ["cookies", "secure-cookies", "macros"] }
-tokio = { version = "1.51", features = ["macros", "rt"] }
+tokio = { version = "1.51", features = ["macros", "rt", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [lints]

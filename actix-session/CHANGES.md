@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `storage::MemorySessionStore` behind the `memory-session` feature for bounded, process-local sessions.
+
 ## 0.12.1
 
 - Purged sessions now expire the session cookie even when the session key is missing or invalid, which improves the experience after doing a key rotation.
