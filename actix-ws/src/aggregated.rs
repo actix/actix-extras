@@ -1,6 +1,8 @@
 //! WebSocket stream for aggregating continuation frames.
 
 use std::{
+    error::Error,
+    fmt,
     future::poll_fn,
     io, mem,
     pin::Pin,
@@ -13,6 +15,48 @@ use bytestring::ByteString;
 use futures_core::Stream;
 
 use crate::MessageStream;
+
+/// Error returned when an aggregated text message is not valid UTF-8.
+///
+/// The error is preserved inside the [`ProtocolError::Io`] returned by the stream, so handlers can
+/// distinguish malformed text from other I/O failures without matching error strings.
+#[derive(Debug)]
+pub struct InvalidUtf8 {
+    message: String,
+}
+
+impl InvalidUtf8 {
+    /// Returns the underlying UTF-8 conversion error message.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Extracts the invalid-UTF-8 error from a protocol error.
+    pub fn from_protocol_error(error: &ProtocolError) -> Option<&Self> {
+        let ProtocolError::Io(error) = error else {
+            return None;
+        };
+
+        error.get_ref()?.downcast_ref::<Self>()
+    }
+}
+
+impl fmt::Display for InvalidUtf8 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Error for InvalidUtf8 {}
+
+fn invalid_utf8_error(error: impl fmt::Display) -> ProtocolError {
+    ProtocolError::Io(io::Error::new(
+        io::ErrorKind::InvalidData,
+        InvalidUtf8 {
+            message: error.to_string(),
+        },
+    ))
+}
 
 pub(crate) enum ContinuationKind {
     Text,
@@ -218,10 +262,7 @@ impl Stream for AggregatedMessageStream {
                             ContinuationKind::Text => {
                                 return Poll::Ready(Some(match ByteString::try_from(bytes) {
                                     Ok(bytestring) => Ok(AggregatedMessage::Text(bytestring)),
-                                    Err(err) => Err(ProtocolError::Io(io::Error::new(
-                                        io::ErrorKind::InvalidData,
-                                        err.to_string(),
-                                    ))),
+                                    Err(err) => Err(invalid_utf8_error(err)),
                                 }))
                             }
                             ContinuationKind::Binary => {
@@ -400,6 +441,38 @@ mod tests {
             }
 
             assert_eq!(stream.as_mut().get_mut().continuations.len(), 0);
+
+            Poll::Ready(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn invalid_utf8_is_typed() {
+        std::future::poll_fn(move |cx| {
+            let (mut tx, rx) = payload_pair(8);
+            let message_stream = MessageStream::new(rx).aggregate_continuations();
+            let mut stream = std::pin::pin!(message_stream);
+
+            let messages = vec![
+                Message::Continuation(Item::FirstText(Bytes::from_static(&[0xff]))),
+                Message::Continuation(Item::Last(Bytes::new())),
+            ];
+
+            {
+                let fut = tx.send_many(messages);
+                let fut = std::pin::pin!(fut);
+                assert!(fut.poll(cx).is_ready(), "Sending should not yield");
+            }
+
+            match stream.as_mut().poll_next(cx) {
+                Poll::Ready(Some(Err(error))) => {
+                    let invalid = super::InvalidUtf8::from_protocol_error(&error)
+                        .expect("invalid UTF-8 should retain its concrete type");
+                    assert!(!invalid.message().is_empty());
+                }
+                other => panic!("expected typed invalid UTF-8 error; got {other:?}"),
+            }
 
             Poll::Ready(())
         })
