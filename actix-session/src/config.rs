@@ -7,7 +7,7 @@ use crate::{storage::SessionStore, SessionMiddleware};
 
 /// Determines what type of session cookie should be used and how its lifecycle should be managed.
 ///
-/// Used by [`SessionMiddlewareBuilder::session_lifecycle`].
+/// Used by [`SessionMiddlewareBuilder::session_lifecycle()`].
 #[derive(Debug, Clone, From)]
 #[non_exhaustive]
 pub enum SessionLifecycle {
@@ -15,8 +15,8 @@ pub enum SessionLifecycle {
     ///
     /// When does a browser session end? It depends on the browser! Chrome, for example, will often
     /// continue running in the background when the browser is closed—session cookies are not
-    /// deleted and they will still be available when the browser is opened again.
-    /// Check the documentation of the browsers you are targeting for up-to-date information.
+    /// deleted and they will still be available when the browser is opened again. Check the
+    /// documentation of the browsers you are targeting for up-to-date information.
     BrowserSession(BrowserSession),
 
     /// The session cookie will be a [persistent cookie].
@@ -36,8 +36,8 @@ pub enum SessionLifecycle {
 /// and they will still be available when the browser is opened again. Check the documentation of
 /// the browsers you are targeting for up-to-date information.
 ///
-/// Due to its `Into<SessionLifecycle>` implementation, a `BrowserSession` can be passed directly
-/// to [`SessionMiddlewareBuilder::session_lifecycle()`].
+/// Due to its `Into<SessionLifecycle>` implementation, a `BrowserSession` can be passed directly to
+/// [`SessionMiddlewareBuilder::session_lifecycle()`].
 #[derive(Debug, Clone)]
 pub struct BrowserSession {
     state_ttl: Duration,
@@ -50,21 +50,21 @@ impl BrowserSession {
     /// We do not want to store session states indefinitely, otherwise we will inevitably run out of
     /// storage by holding on to the state of countless abandoned or expired sessions!
     ///
-    /// We are dealing with the lifecycle of two uncorrelated object here: the session cookie
-    /// and the session state. It is not a big issue if the session state outlives the cookie—
-    /// we are wasting some space in the backend storage, but it will be cleaned up eventually.
-    /// What happens, instead, if the cookie outlives the session state? A new session starts—
-    /// e.g. if sessions are being used for authentication, the user is de-facto logged out.
+    /// We are dealing with the lifecycle of two uncorrelated object here: the session cookie and
+    /// the session state. It is not a big issue if the session state outlives the cookie— we are
+    /// wasting some space in the backend storage, but it will be cleaned up eventually. What
+    /// happens, instead, if the cookie outlives the session state? A new session starts— e.g. if
+    /// sessions are being used for authentication, the user is de-facto logged out.
     ///
-    /// It is not possible to predict with certainty how long a browser session is going to
-    /// last—you need to provide a reasonable upper bound. You do so via `state_ttl`—it dictates
-    /// what TTL should be used for session state when the lifecycle of the session cookie is
-    /// tied to the browser session length. [`SessionMiddleware`] will default to 1 day if
-    /// `state_ttl` is left unspecified.
+    /// It is not possible to predict with certainty how long a browser session is going to last—you
+    /// need to provide a reasonable upper bound. You do so via `state_ttl()`—it dictates what TTL
+    /// should be used for session state when the lifecycle of the session cookie is tied to the
+    /// browser session length. [`SessionMiddleware`] will default to 1 day if `state_ttl()` is left
+    /// unspecified.
     ///
-    /// You can mitigate the risk of the session cookie outliving the session state by
-    /// specifying a more aggressive state TTL extension policy - check out
-    /// [`BrowserSession::state_ttl_extension_policy`] for more details.
+    /// You can mitigate the risk of the session cookie outliving the session state by specifying a
+    /// more aggressive state TTL extension policy - check out
+    /// [`BrowserSession::state_ttl_extension_policy()`] for more details.
     pub fn state_ttl(mut self, ttl: Duration) -> Self {
         self.state_ttl = ttl;
         self
@@ -129,16 +129,16 @@ impl PersistentSession {
     ///
     /// Defaults to 1 day.
     ///
-    /// A persistent session can live more than the specified TTL if the TTL is extended.
-    /// See [`session_ttl_extension_policy`](Self::session_ttl_extension_policy) for more details.
+    /// A persistent session can live more than the specified TTL if the TTL is extended. See
+    /// [`session_ttl_extension_policy()`](Self::session_ttl_extension_policy) for more details.
     #[doc(alias = "max_age", alias = "max age", alias = "expires")]
     pub fn session_ttl(mut self, session_ttl: Duration) -> Self {
         self.session_ttl = session_ttl;
         self
     }
 
-    /// Determines under what circumstances the TTL of your session should be extended.
-    /// See [`TtlExtensionPolicy`] for more details.
+    /// Determines under what circumstances the TTL of your session should be extended. See
+    /// [`TtlExtensionPolicy`] for more details.
     ///
     /// Defaults to [`TtlExtensionPolicy::OnStateChanges`].
     pub fn session_ttl_extension_policy(
@@ -186,7 +186,7 @@ pub enum TtlExtensionPolicy {
 
 /// Determines how to secure the content of the session cookie.
 ///
-/// Used by [`SessionMiddlewareBuilder::cookie_content_security`].
+/// Used by [`SessionMiddlewareBuilder::cookie_content_security()`].
 #[derive(Debug, Clone, Copy)]
 pub enum CookieContentSecurity {
     /// The cookie content is encrypted when using `CookieContentSecurity::Private`.
@@ -246,20 +246,21 @@ impl<Store: SessionStore> SessionMiddlewareBuilder<Store> {
 
     /// Set whether the session cookie has the [`Partitioned`] attribute.
     ///
-    /// Browsers that support partitioning store a separate cookie for each top-level site.
-    /// For example, if two shops embed the same chat widget, the widget can keep a separate
-    /// session for each shop.
+    /// Browsers that support partitioning store a separate cookie for each top-level site. For
+    /// example, if two shops embed the same chat widget, the widget can keep a separate session for
+    /// each shop.
     ///
     /// With partitioning enabled, the middleware sets `Partitioned` and `Secure` on both the
-    /// session cookie and the removal cookie. This overrides [`cookie_secure(false)`](Self::cookie_secure).
+    /// session cookie and the removal cookie. This overrides
+    /// [`cookie_secure(false)`](Self::cookie_secure).
     ///
     /// Default is `false`.
     ///
     /// # Examples
     ///
-    /// For a widget in a cross-site iframe, set [`cookie_same_site`](Self::cookie_same_site) to
-    /// [`SameSite::None`]. With the default [`SameSite::Lax`], the browser omits the cookie
-    /// from the widget's requests.
+    /// For a widget in a cross-site iframe, set [`cookie_same_site()`](Self::cookie_same_site) to
+    /// [`SameSite::None`]. With the default [`SameSite::Lax`], the browser omits the cookie from
+    /// the widget's requests.
     ///
     /// ```
     /// use actix_session::{storage::CookieSessionStore, SessionMiddleware};
@@ -277,8 +278,9 @@ impl<Store: SessionStore> SessionMiddlewareBuilder<Store> {
         self
     }
 
-    /// Determines what type of session cookie should be used and how its lifecycle should be managed.
-    /// Check out [`SessionLifecycle`]'s documentation for more details on the available options.
+    /// Determines what type of session cookie should be used and how its lifecycle should be
+    /// managed. Check out [`SessionLifecycle`]'s documentation for more details on the available
+    /// options.
     ///
     /// Default is [`SessionLifecycle::BrowserSession`].
     ///
@@ -338,8 +340,8 @@ impl<Store: SessionStore> SessionMiddlewareBuilder<Store> {
 
     /// Set the `Domain` attribute for the cookie used to store the session ID.
     ///
-    /// Use `None` to leave the attribute unspecified. If unspecified, the attribute defaults
-    /// to the same host that set the cookie, excluding subdomains.
+    /// Use `None` to leave the attribute unspecified. If unspecified, the attribute defaults to the
+    /// same host that set the cookie, excluding subdomains.
     ///
     /// By default, the attribute is left unspecified.
     pub fn cookie_domain(mut self, domain: Option<String>) -> Self {

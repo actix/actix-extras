@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `RedisSessionStoreBuilder::session_keygen()` to customize session key generation.
+- Return a save error if the Redis key for a new session already exists.
 - Add `storage::MemorySessionStore` behind the `memory-session` feature for bounded, process-local sessions.
 
 ## 0.12.1

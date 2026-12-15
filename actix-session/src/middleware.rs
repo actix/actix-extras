@@ -29,12 +29,12 @@ use crate::{
 ///
 /// [`SessionMiddleware`] takes care of a few jobs:
 ///
-/// - Instructs the session storage backend to create/update/delete/retrieve the state attached to
-///   a session according to its status and the operations that have been performed against it;
+/// - Instructs the session storage backend to create/update/delete/retrieve the state attached to a
+///   session according to its status and the operations that have been performed against it;
 /// - Set/remove a cookie, on the client side, to enable a user to be consistently associated with
 ///   the same session across multiple HTTP requests.
 ///
-/// Use [`SessionMiddleware::new`] to initialize the session framework using the default parameters.
+/// Use [`SessionMiddleware::new()`] to initialize session management with the default settings.
 /// To create a new instance of [`SessionMiddleware`] you need to provide:
 ///
 /// - an instance of the session storage backend you wish to use (i.e. an implementation of
@@ -82,7 +82,7 @@ use crate::{
 /// }
 /// ```
 ///
-/// If you want to customize use [`builder`](Self::builder) instead of [`new`](Self::new):
+/// If you want to customize use [`builder()`](Self::builder) instead of [`new()`](Self::new):
 ///
 /// ```no_run
 /// use actix_web::{App, cookie::{Key, time}, Error, HttpResponse, HttpServer, web};
@@ -124,8 +124,7 @@ pub struct SessionMiddleware<Store: SessionStore> {
 }
 
 impl<Store: SessionStore> SessionMiddleware<Store> {
-    /// Use [`SessionMiddleware::new`] to initialize the session framework using the default
-    /// parameters.
+    /// Use [`SessionMiddleware::new()`] to initialize session management with the default settings.
     ///
     /// To create a new instance of [`SessionMiddleware`] you need to provide:
     /// - an instance of the session storage backend you wish to use (i.e. an implementation of
@@ -175,8 +174,8 @@ where
     }
 }
 
-/// Short-hand to create an `actix_web::Error` instance that will result in an `Internal Server
-/// Error` response while preserving the error root cause (e.g. in logs).
+/// Short-hand to create an `actix_web::Error` instance that will result in an
+/// `Internal Server Error` response while preserving the error root cause (e.g. in logs).
 fn e500<E: fmt::Debug + fmt::Display + 'static>(err: E) -> actix_web::Error {
     // We do not use `actix_web::error::ErrorInternalServerError` because we do not want to
     // leak internal implementation details to the caller.
@@ -312,8 +311,8 @@ where
     }
 }
 
-/// Examines the session cookie attached to the incoming request, if there is one, and tries
-/// to extract the session key.
+/// Examines the session cookie attached to the incoming request, if there is one, and tries to
+/// extract the session key.
 ///
 /// It returns `None` if there is no session cookie or if the session cookie is considered invalid
 /// (e.g., when failing a signature check).

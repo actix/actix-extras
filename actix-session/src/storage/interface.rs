@@ -50,7 +50,7 @@ pub trait SessionStore {
 // `derive_more`'s `#[error(source)]` attribute requires the source implement the `Error` trait,
 // while it's actually enough for it to be able to produce a reference to a dyn Error.
 
-/// Possible failures modes for [`SessionStore::load`].
+/// Possible failure modes for [`SessionStore::load()`].
 #[derive(Debug, Display)]
 pub enum LoadError {
     /// Failed to deserialize session state.
@@ -71,7 +71,7 @@ impl std::error::Error for LoadError {
     }
 }
 
-/// Possible failures modes for [`SessionStore::save`].
+/// Possible failure modes for [`SessionStore::save()`].
 #[derive(Debug, Display)]
 pub enum SaveError {
     /// Failed to serialize session state.
@@ -93,7 +93,7 @@ impl std::error::Error for SaveError {
 }
 
 #[derive(Debug, Display)]
-/// Possible failures modes for [`SessionStore::update`].
+/// Possible failure modes for [`SessionStore::update()`].
 pub enum UpdateError {
     /// Failed to serialize session state.
     #[display("Failed to serialize session state")]

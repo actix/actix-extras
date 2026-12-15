@@ -59,7 +59,7 @@ impl Sessions {
 /// Saving, updating, or refreshing a session sets its expiry from the supplied TTL. A zero or
 /// negative TTL expires it immediately. Loading a session does not extend its lifetime.
 ///
-/// Create the store and cookie key outside `HttpServer::new` so all workers use the same sessions.
+/// Create the store and cookie key outside `HttpServer::new()` so all workers share sessions.
 ///
 /// ```no_run
 /// use actix_session::{storage::MemorySessionStore, Session, SessionMiddleware};

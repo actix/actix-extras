@@ -44,7 +44,7 @@ use actix_web::cookie::Key;
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // When using `Key::generate()` it is important to initialize outside of the
-    // `HttpServer::new` closure. When deployed the secret key should be read from a
+    // `HttpServer::new()` closure. When deployed the secret key should be read from a
     // configuration file or environment variables.
     let secret_key = Key::generate();
 
@@ -104,7 +104,7 @@ By default, `actix-session` does not provide any storage backend to retrieve and
   cargo add actix-session --features=memory-session
   ```
 
-  Create the store once outside `HttpServer::new` and clone it for each worker. Sessions belong to one process and are lost on restart. The store removes expired sessions on each operation. At capacity (10,000 sessions by default), it evicts the session that expires first to make room for a new session.
+  Create the store once outside `HttpServer::new()` and clone it for each worker. Sessions belong to one process and are lost on restart. The store removes expired sessions on each operation. At capacity (10,000 sessions by default), it evicts the session that expires first to make room for a new session.
 
 - a Redis-based backend via the [`redis`] crate, [`RedisSessionStore`], using the `redis-session` feature flag.
 
