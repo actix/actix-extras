@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Make `Session::purge()` expire the session cookie even when the session key is missing or invalid.
 - Add `SessionMiddlewareBuilder::cookie_partitioned` to set the `Partitioned` attribute on session cookies.
 - Add an `error` field to session and Redis error events. `Session::remove_as` reports the JSON type, requested Rust type, and error category without logging the session value.
 

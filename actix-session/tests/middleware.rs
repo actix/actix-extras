@@ -1,4 +1,6 @@
-use actix_session::{storage::CookieSessionStore, Session, SessionMiddleware};
+use actix_session::{
+    config::CookieContentSecurity, storage::CookieSessionStore, Session, SessionMiddleware,
+};
 use actix_web::{
     cookie::{time::Duration, Key, SameSite},
     dev::ServiceResponse,
@@ -55,6 +57,50 @@ async fn cookie_storage() -> std::io::Result<()> {
     assert_eq!(deletion_cookie.max_age().unwrap(), Duration::ZERO);
     assert_eq!(deletion_cookie.domain().unwrap(), "localhost");
     Ok(())
+}
+
+#[tokio::test(flavor = "local")]
+async fn purge_after_key_rotation() {
+    for security in [
+        CookieContentSecurity::Signed,
+        CookieContentSecurity::Private,
+    ] {
+        let app = || {
+            App::new()
+                .wrap(
+                    SessionMiddleware::builder(CookieSessionStore::default(), Key::generate())
+                        .cookie_content_security(security)
+                        .cookie_name("session".to_owned())
+                        .cookie_path("/app".to_owned())
+                        .cookie_domain(Some("example.com".to_owned()))
+                        .build(),
+                )
+                .route("/app/login", web::post().to(login))
+                .route("/app/logout", web::post().to(logout))
+        };
+
+        let original = test::init_service(app()).await;
+        let req = test::TestRequest::post().uri("/app/login").to_request();
+        let res = test::call_service(&original, req).await;
+        let cookie = res.response().cookies().next().unwrap();
+
+        let rotated = test::init_service(app()).await;
+        let req = test::TestRequest::post()
+            .uri("/app/logout")
+            .cookie(cookie)
+            .to_request();
+        let res = test::call_service(&rotated, req).await;
+        let removal = res
+            .response()
+            .cookies()
+            .next()
+            .expect("missing removal cookie");
+
+        assert_eq!(removal.name(), "session");
+        assert_eq!(removal.path(), Some("/app"));
+        assert_eq!(removal.domain(), Some("example.com"));
+        assert_eq!(removal.max_age(), Some(Duration::ZERO));
+    }
 }
 
 fn set_cookie_headers(res: &ServiceResponse) -> Vec<String> {
