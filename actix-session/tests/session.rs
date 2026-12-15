@@ -148,6 +148,65 @@ async fn update_or_session() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn remove_as_reports_types_without_session_values() {
+    use std::{fmt, sync::mpsc};
+
+    use tracing::{field::Field, Event, Subscriber};
+    use tracing_subscriber::{layer::Context, prelude::*};
+
+    struct Capture(mpsc::Sender<String>);
+
+    impl<S: Subscriber> tracing_subscriber::Layer<S> for Capture {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            event.record(&mut |field: &Field, value: &dyn fmt::Debug| {
+                let text = format!("{value:?}");
+                assert!(!text.contains("private"));
+
+                if field.name() == "error" {
+                    self.0.send(text).unwrap();
+                }
+            });
+        }
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(try_from = "String")]
+    struct Reject;
+
+    impl TryFrom<String> for Reject {
+        type Error = String;
+
+        fn try_from(value: String) -> Result<Self, Self::Error> {
+            Err(format!("Rejected {value}"))
+        }
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let subscriber = tracing_subscriber::registry().with(Capture(tx));
+
+    tracing::subscriber::with_default(subscriber, || {
+        let session = Session::new();
+        session.insert("custom", "private").unwrap();
+        session.insert("nested", ["private"]).unwrap();
+        session.insert("scalar", "private").unwrap();
+
+        assert!(session.remove_as::<Reject>("custom").unwrap().is_err());
+        assert!(session.remove_as::<Vec<u64>>("nested").unwrap().is_err());
+        assert_eq!(
+            session.remove_as::<u64>("scalar"),
+            Some(Err(Value::from("private")))
+        );
+        assert!(session.entries().is_empty());
+    });
+
+    let errors = rx.try_iter().collect::<Vec<_>>();
+    assert_eq!(errors.len(), 3);
+    assert!(errors[0].contains("string") && errors[0].ends_with("Reject"));
+    assert!(errors[1].contains("array") && errors[1].ends_with("Vec<u64>"));
+    assert_eq!(errors[2], "Failed to deserialize JSON string as u64");
+}
+
+#[tokio::test(flavor = "local")]
 async fn remove_session_after_renew() {
     let session = test::TestRequest::default().to_srv_request().get_session();
 

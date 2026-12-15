@@ -269,11 +269,22 @@ impl Session {
         self.remove(key)
             .map(|value| match serde_json::from_value::<T>(value.clone()) {
                 Ok(val) => Ok(val),
-                Err(_err) => {
+                Err(err) => {
+                    // Serde and custom deserializers can include session data in their errors.
+                    let kind = match &value {
+                        Value::Null => "null",
+                        Value::Bool(_) => "boolean",
+                        Value::Number(_) => "number",
+                        Value::String(_) => "string",
+                        Value::Array(_) => "array",
+                        Value::Object(_) => "object",
+                    };
+                    let target = std::any::type_name::<T>();
+
                     tracing::debug!(
-                        "Removed value (key: {}) could not be deserialized as {}",
-                        key,
-                        std::any::type_name::<T>()
+                        error = %format_args!("Failed to deserialize JSON {kind} as {target}"),
+                        error.category = ?err.classify(),
+                        "Session::remove_as failed for key `{key}`"
                     );
 
                     Err(value)

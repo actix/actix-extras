@@ -30,10 +30,11 @@ actix-web = { version = "4", default-features = false, features = ["cookies", "s
 
 anyhow = "1"
 derive_more = { version = "2", features = ["display", "error", "from"] }
+err-report = "0.1"
 rand = "0.10"
 serde = { version = "1" }
 serde_json = { version = "1" }
-tracing = { version = "0.1.44", default-features = false, features = ["log"] }
+tracing = "0.1"
 
 # redis-session
 redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager"], optional = true }
@@ -45,7 +46,6 @@ actix-test = "0.1"
 actix-web = { version = "4", default-features = false, features = ["cookies", "secure-cookies", "macros"] }
 tokio = { version = "1.51", features = ["macros", "rt"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing = "0.1.44"
 
 [lints]
 workspace = true

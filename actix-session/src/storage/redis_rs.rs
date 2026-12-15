@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use actix_web::cookie::time::Duration;
 use anyhow::Error;
+use err_report::Report;
 use redis::{
     aio::{ConnectionManager, ConnectionManagerConfig},
     AsyncCommands, Client, Cmd, FromRedisValue, Value,
@@ -356,6 +357,7 @@ impl RedisSessionStore {
                         Err(err) => {
                             if can_retry && err.is_connection_dropped() {
                                 tracing::debug!(
+                                    error = %Report::new(&err),
                                     "Connection dropped while trying to talk to Redis. Retrying."
                                 );
 
@@ -381,6 +383,7 @@ impl RedisSessionStore {
                         Err(err) => {
                             if can_retry && err.is_connection_dropped() {
                                 tracing::debug!(
+                                    error = %Report::new(&err),
                                     "Connection dropped while trying to talk to Redis. Retrying."
                                 );
 

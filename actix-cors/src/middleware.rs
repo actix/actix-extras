@@ -9,6 +9,7 @@ use actix_web::{
     },
     Error, HttpResponse, Result,
 };
+use err_report::Report;
 use futures_util::future::{FutureExt as _, LocalBoxFuture};
 
 use crate::{
@@ -206,7 +207,10 @@ where
             (None, _) | (_, Ok(false)) => None,
             (_, Ok(true)) => inner.access_control_allow_origin(req.head()),
             (_, Err(err)) => {
-                tracing::debug!("Origin validation failed; inner service is not called");
+                tracing::debug!(
+                    error = %Report::new(&err),
+                    "Origin validation failed; inner service is not called"
+                );
 
                 let mut res = req.error_response(err);
 
