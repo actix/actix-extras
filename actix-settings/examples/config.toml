@@ -5,7 +5,11 @@ hosts = [
     ["0.0.0.0", 8080]      # This should work for both development and deployment...
     #                      # ... but other entries are possible, as well.
 ]
-mode = "development"       # Either "development" or "production".
+
+# This example uses "development" for debug logs and "production" for info logs.
+# ApplySettings ignores this value. Both modes use the same server defaults.
+mode = "development"
+
 enable-compression = true  # Toggle compression middleware.
 enable-log = true          # Toggle logging middleware.
 
