@@ -44,7 +44,7 @@ use serde_json::{Map, Value};
 /// You can also retrieve a [`Session`] object from an `HttpRequest` or a `ServiceRequest` using
 /// [`SessionExt`].
 ///
-/// For tests outside of request handling, use [`Session::new`] to create a standalone empty
+/// For tests outside of request handling, use [`Session::new()`] to create a standalone empty
 /// session.
 ///
 /// [`SessionExt`]: crate::SessionExt
@@ -57,8 +57,8 @@ pub enum SessionStatus {
     /// Session state has been updated - the changes will have to be persisted to the backend.
     Changed,
 
-    /// The session has been flagged for deletion - the session cookie will be removed from
-    /// the client and the session state will be deleted from the session store.
+    /// The session has been flagged for deletion - the session cookie will be removed from the
+    /// client and the session state will be deleted from the session store.
     ///
     /// Most operations on the session after it has been marked for deletion will have no effect.
     Purged,
@@ -403,7 +403,7 @@ impl FromRequest for Session {
     }
 }
 
-/// Error returned by [`Session::get`].
+/// Error returned by [`Session::get()`].
 #[derive(Debug, Display, From)]
 #[display("{_0}")]
 pub struct SessionGetError(anyhow::Error);
@@ -420,7 +420,7 @@ impl ResponseError for SessionGetError {
     }
 }
 
-/// Error returned by [`Session::insert`].
+/// Error returned by [`Session::insert()`].
 #[derive(Debug, Display, From)]
 #[display("{_0}")]
 pub struct SessionInsertError(anyhow::Error);
@@ -437,7 +437,7 @@ impl ResponseError for SessionInsertError {
     }
 }
 
-/// Error returned by [`Session::update`].
+/// Error returned by [`Session::update()`].
 #[derive(Debug, Display, From)]
 #[display("{_0}")]
 pub struct SessionUpdateError(anyhow::Error);

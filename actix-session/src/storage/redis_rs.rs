@@ -49,8 +49,8 @@ use crate::storage::{
 /// ```
 ///
 /// # TLS support
-/// Add the `redis-session-native-tls` or `redis-session-rustls` feature flag to enable TLS support. You can then establish a TLS
-/// connection to Redis using the `rediss://` URL scheme:
+/// Add the `redis-session-native-tls` or `redis-session-rustls` feature flag to enable TLS support.
+/// You can then establish a TLS connection to Redis using the `rediss://` URL scheme:
 ///
 /// ```no_run
 /// use actix_session::{storage::RedisSessionStore};
@@ -97,12 +97,14 @@ enum RedisSessionConn {
 
 #[derive(Clone)]
 struct CacheConfiguration {
+    session_keygen: Arc<dyn Fn() -> SessionKey + Send + Sync>,
     cache_keygen: Arc<dyn Fn(&str) -> String + Send + Sync>,
 }
 
 impl Default for CacheConfiguration {
     fn default() -> Self {
         Self {
+            session_keygen: Arc::new(generate_session_key),
             cache_keygen: Arc::new(str::to_owned),
         }
     }
@@ -190,7 +192,53 @@ impl RedisSessionConnBuilder {
 }
 
 impl RedisSessionStoreBuilder {
-    /// Set a custom cache key generation strategy, expecting a session key as input.
+    /// Set the function that generates a [`SessionKey`] for new sessions and sessions renewed with
+    /// [`Session::renew()`](crate::Session::renew).
+    ///
+    /// Defaults to [`generate_session_key()`] (64 random ASCII alphanumeric characters). Use a
+    /// cryptographically secure random number generator for each new key.
+    ///
+    /// If the Redis key from [`cache_keygen()`](Self::cache_keygen) already exists,
+    /// [`SessionStore::save()`] returns [`SaveError::Other`] without overwriting it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use actix_session::storage::{RedisSessionStore, SessionKey};
+    /// use rand::distr::{Alphanumeric, SampleString as _};
+    ///
+    /// let builder = RedisSessionStore::builder("redis://127.0.0.1:6379")
+    ///     .session_keygen(|| {
+    ///         let key = Alphanumeric.sample_string(&mut rand::rng(), 32);
+    ///         SessionKey::try_from(key).unwrap()
+    ///     });
+    /// ```
+    pub fn session_keygen<F>(mut self, keygen: F) -> Self
+    where
+        F: Fn() -> SessionKey + 'static + Send + Sync,
+    {
+        self.configuration.session_keygen = Arc::new(keygen);
+        self
+    }
+
+    /// Set the function that maps a session key to a Redis key.
+    ///
+    /// By default, the Redis key is the session key. To customize the session key itself, use
+    /// [`session_keygen()`](Self::session_keygen).
+    ///
+    /// Use a stable, one-to-one mapping. If it changes, migrate the affected Redis keys to keep
+    /// existing sessions accessible.
+    ///
+    /// # Examples
+    ///
+    /// Prefix Redis keys in a shared database without changing the session cookie.
+    ///
+    /// ```
+    /// use actix_session::storage::RedisSessionStore;
+    ///
+    /// let builder = RedisSessionStore::builder("redis://127.0.0.1:6379")
+    ///     .cache_keygen(|key| format!("shop:session:{key}"));
+    /// ```
     pub fn cache_keygen<F>(mut self, keygen: F) -> Self
     where
         F: Fn(&str) -> String + 'static + Send + Sync,
@@ -233,23 +281,31 @@ impl SessionStore for RedisSessionStore {
         ttl: &Duration,
     ) -> Result<SessionKey, SaveError> {
         let body = serialize_session_state(&session_state).map_err(SaveError::Serialization)?;
-        let session_key = generate_session_key();
+        let session_key = (self.configuration.session_keygen)();
         let cache_key = (self.configuration.cache_keygen)(session_key.as_ref());
 
-        self.execute_command::<()>(
-            redis::cmd("SET")
-                .arg(&[
-                    &cache_key, // key
-                    &body,      // value
-                    "NX",       // only set the key if it does not already exist
-                    "EX",       // set expiry / TTL
-                ])
-                .arg(
-                    ttl.whole_seconds(), // EXpiry in seconds
-                ),
-        )
-        .await
-        .map_err(SaveError::Other)?;
+        let saved = self
+            .execute_command::<bool>(
+                redis::cmd("SET")
+                    .arg(&[
+                        &cache_key, // key
+                        &body,      // value
+                        "NX",       // only set the key if it does not already exist
+                        "EX",       // set expiry / TTL
+                    ])
+                    .arg(
+                        ttl.whole_seconds(), // EXpiry in seconds
+                    ),
+            )
+            .await
+            .map_err(SaveError::Other)?;
+
+        // SET NX returns nil if the cache key already exists.
+        if !saved {
+            return Err(SaveError::Other(anyhow::anyhow!(
+                "The session cache key already exists."
+            )));
+        }
 
         Ok(session_key)
     }
@@ -340,7 +396,7 @@ impl RedisSessionStore {
     /// threshold. `redis-rs` does not proactively detect that the connection has been dropped - you
     /// only find out when you try to use it.
     ///
-    /// This helper method catches this case (`.is_connection_dropped`) to execute a retry. The
+    /// This helper method catches this case (`.is_connection_dropped()`) to execute a retry. The
     /// retry will be executed on a fresh connection, therefore it is likely to succeed (or fail for
     /// a different more meaningful reason).
     #[allow(clippy::needless_pass_by_ref_mut)]
@@ -434,6 +490,61 @@ mod tests {
     async fn test_session_workflow() {
         let redis_store = redis_store().await;
         acceptance_test_suite(move || redis_store.clone(), true).await;
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn default_session_keys_are_64_alphanumeric_characters() {
+        let store = redis_store().await;
+        let key = store.save(Map::new(), &Duration::minutes(1)).await.unwrap();
+
+        assert_eq!(key.as_ref().len(), 64);
+        assert!(key.as_ref().bytes().all(|b| b.is_ascii_alphanumeric()));
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn custom_session_keys_are_distinct_from_cache_keys() {
+        let prefix = generate_session_key();
+        let cache_key = format!("{}:custom", prefix.as_ref()).try_into().unwrap();
+        let store = RedisSessionStore::builder("redis://127.0.0.1:6379")
+            .session_keygen(|| "custom".to_owned().try_into().unwrap())
+            .cache_keygen(move |key| format!("{}:{key}", prefix.as_ref()))
+            .build()
+            .await
+            .unwrap();
+
+        let ttl = Duration::minutes(1);
+        let key = store.save(Map::new(), &ttl).await.unwrap();
+        assert_eq!(key.as_ref(), "custom");
+        assert_eq!(
+            redis_store().await.load(&cache_key).await.unwrap(),
+            Some(Map::new())
+        );
+
+        assert!(matches!(
+            store.save(Map::new(), &ttl).await,
+            Err(SaveError::Other(_))
+        ));
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn saving_with_an_existing_cache_key_fails_and_preserves_the_session() {
+        let cache_key = String::from(generate_session_key());
+        let store = RedisSessionStore::builder("redis://127.0.0.1:6379")
+            .cache_keygen(move |_| cache_key.clone())
+            .build()
+            .await
+            .unwrap();
+
+        let ttl = Duration::minutes(1);
+        let mut state = Map::new();
+        state.insert("user".into(), "original".into());
+        let key = store.save(state.clone(), &ttl).await.unwrap();
+
+        assert!(matches!(
+            store.save(Map::new(), &ttl).await,
+            Err(SaveError::Other(_))
+        ));
+        assert_eq!(store.load(&key).await.unwrap(), Some(state));
     }
 
     #[tokio::test(flavor = "local")]
