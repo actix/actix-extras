@@ -424,17 +424,19 @@ impl Cors {
         self
     }
 
-    /// Allow private network access.
+    /// Enables the legacy [Private Network Access] response header.
     ///
-    /// If true, injects the `Access-Control-Allow-Private-Network: true` header in responses if the
-    /// request contained the `Access-Control-Request-Private-Network: true` header.
+    /// Adds `Access-Control-Allow-Private-Network: true` to the response when the request
+    /// contains the `Access-Control-Request-Private-Network` header.
     ///
-    /// For more information on this behavior, see the draft [Private Network Access] spec.
+    /// [Local Network Access] uses browser permissions and does not require this header.
     ///
-    /// Defaults to `false`.
+    /// Defaults to disabled.
     ///
     /// [Private Network Access]: https://wicg.github.io/private-network-access
+    /// [Local Network Access]: https://wicg.github.io/local-network-access/
     #[cfg(feature = "draft-private-network-access")]
+    #[deprecated = "Remove this call. Local Network Access requires no additional CORS headers."]
     pub fn allow_private_network_access(mut self) -> Cors {
         if let Some(cors) = cors(&mut self.inner, &self.error) {
             cors.allow_private_network_access = true;

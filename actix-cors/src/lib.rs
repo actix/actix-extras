@@ -7,9 +7,9 @@
 //! This CORS middleware automatically handles `OPTIONS` preflight requests.
 //!
 //! # Crate Features
-//! - `draft-private-network-access`: ⚠️ Unstable. Adds opt-in support for the [Private Network
-//!   Access] spec extensions. This feature is unstable since it will follow breaking changes in the
-//!   draft spec until it is finalized.
+//! - `draft-private-network-access` (deprecated) supports legacy [Private Network Access]
+//!   preflights. Its successor, [Local Network Access], uses browser permissions and requires
+//!   no additional CORS headers. This feature will be removed in the next breaking release.
 //!
 //! # Example
 //! ```no_run
@@ -49,6 +49,7 @@
 //! Additional guidance and examples are available in <https://actix.rs/docs/cors>.
 //!
 //! [Private Network Access]: https://wicg.github.io/private-network-access
+//! [Local Network Access]: https://wicg.github.io/local-network-access/
 
 #![forbid(unsafe_code)]
 #![warn(future_incompatible, missing_docs, missing_debug_implementations)]
