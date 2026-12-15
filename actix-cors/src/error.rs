@@ -57,7 +57,86 @@ impl_more::impl_error_enum! {
     InvalidExposedHeader { source } => source.as_ref(),
 }
 
-/// Errors that can occur when processing CORS guarded requests.
+/// Errors that can occur when validating a CORS request.
+///
+/// # Custom error responses
+///
+/// When [`Cors`](crate::Cors) rejects a request, it returns `400 Bad Request` without calling
+/// the inner service. Register [`ErrorHandlers`](actix_web::middleware::ErrorHandlers) after
+/// `Cors` so it can process these responses. Check for `CorsError` to leave other `400`
+/// responses unchanged.
+///
+/// This example uses the application's JSON error format. It keeps the original status and
+/// headers except for `Content-Type`. Browsers do not expose the response body to JavaScript
+/// when the CORS check fails.
+///
+/// ```
+/// use actix_cors::{Cors, CorsError};
+/// use actix_web::{
+///     body::{BoxBody, EitherBody},
+///     dev::ServiceResponse,
+///     http::{header, StatusCode},
+///     middleware::{ErrorHandlerResponse, ErrorHandlers},
+///     App, Result,
+/// };
+///
+/// #[derive(serde::Serialize)]
+/// struct ApiError {
+///     message: String,
+/// }
+///
+/// fn format_cors_error<B>(res: ServiceResponse<B>) -> Result<ErrorHandlerResponse<B>> {
+///     let err = res.response().error().and_then(|e| e.as_error::<CorsError>());
+///     let Some(err) = err else {
+///         return Ok(ErrorHandlerResponse::Response(res.map_into_left_body()));
+///     };
+///
+///     let body = serde_json::to_string(&ApiError {
+///         message: err.to_string(),
+///     })?;
+///
+///     let res = res.map_body(|head, _| {
+///         head.headers.insert(
+///             header::CONTENT_TYPE,
+///             header::HeaderValue::from_static("application/json"),
+///         );
+///
+///         EitherBody::right(BoxBody::new(body))
+///     });
+///
+///     Ok(ErrorHandlerResponse::Response(res))
+/// }
+///
+/// # #[actix_web::main]
+/// # async fn main() {
+/// let cors = Cors::default()
+///     .allowed_origin("https://example.com")
+///     .block_on_origin_mismatch(true);
+///
+/// let app = App::new()
+///     .wrap(cors)
+///     .wrap(ErrorHandlers::new().handler(StatusCode::BAD_REQUEST, format_cors_error));
+/// # use actix_web::{test, web, HttpResponse};
+/// # let route = web::get().to(|| async { HttpResponse::BadRequest().body("application error") });
+/// # let app = test::init_service(app.route("/", route)).await;
+/// #
+/// # let req = test::TestRequest::get()
+/// #     .insert_header((header::ORIGIN, "https://other.example"))
+/// #     .to_request();
+/// # let res = test::call_service(&app, req).await;
+/// # assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+/// # assert!(res.headers().contains_key(header::VARY));
+/// # assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), "application/json");
+/// # let body = test::read_body_json::<serde_json::Value, _>(res).await;
+/// # assert_eq!(body["message"], CorsError::OriginNotAllowed.to_string());
+/// #
+/// # let req = test::TestRequest::get().to_request();
+/// # assert_eq!(test::call_and_read_body(&app, req).await, "application error");
+/// # }
+/// ```
+///
+/// For non-preflight requests, an origin mismatch only produces a `CorsError` if
+/// [`Cors::block_on_origin_mismatch(true)`](crate::Cors::block_on_origin_mismatch) is set.
 #[derive(Debug, Clone, Display, Error)]
 #[non_exhaustive]
 pub enum CorsError {

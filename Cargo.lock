@@ -30,6 +30,8 @@ dependencies = [
  "impl-more",
  "once_cell",
  "regex",
+ "serde",
+ "serde_json",
  "smallvec",
  "tokio",
  "tracing",

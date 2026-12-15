@@ -64,6 +64,9 @@ static ALL_METHODS_SET: Lazy<HashSet<Method>> = Lazy::new(|| {
 /// initialization always checks the configuration. If it is invalid, initialization logs the
 /// error and fails.
 ///
+/// To customize the response when CORS rejects a request, see the
+/// [example on `CorsError`](crate::CorsError#custom-error-responses).
+///
 /// # Example
 ///
 /// ```
