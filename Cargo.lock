@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "actix-cors"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "actix-web",
  "derive_more",
