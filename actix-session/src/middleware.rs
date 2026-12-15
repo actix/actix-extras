@@ -228,6 +228,11 @@ where
             let (status, session_state) = Session::get_changes(&mut res);
 
             match session_key {
+                None if status == SessionStatus::Purged => {
+                    delete_session_cookie(res.response_mut().head_mut(), &configuration.cookie)
+                        .map_err(e500)?;
+                }
+
                 None => {
                     // we do not create an entry in the session store if there is no state attached
                     // to a fresh session
