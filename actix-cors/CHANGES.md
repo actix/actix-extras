@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Deprecate `Cors::allow_private_network_access()` and the `draft-private-network-access` feature. Both will be removed in the next breaking release.
+
 ## 0.7.3
 
 - Add `Cors::validate()` method to check CORS configuration before middleware initialization.

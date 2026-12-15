@@ -688,6 +688,7 @@ async fn expose_all_request_header_values() {
 #[cfg(feature = "draft-private-network-access")]
 #[tokio::test(flavor = "local")]
 async fn private_network_access() {
+    #[expect(deprecated)]
     let cors = Cors::permissive()
         .allowed_origin("https://public.site")
         .allow_private_network_access()
