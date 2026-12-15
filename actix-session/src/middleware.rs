@@ -227,13 +227,17 @@ where
             let mut res = service.call(req).await?;
             let (status, session_state) = Session::get_changes(&mut res);
 
-            match session_key {
-                None if status == SessionStatus::Purged => {
+            match (session_key, status) {
+                (session_key, SessionStatus::Purged) => {
+                    if let Some(session_key) = session_key {
+                        storage_backend.delete(&session_key).await.map_err(e500)?;
+                    }
+
                     delete_session_cookie(res.response_mut().head_mut(), &configuration.cookie)
                         .map_err(e500)?;
                 }
 
-                None => {
+                (None, _) => {
                     // we do not create an entry in the session store if there is no state attached
                     // to a fresh session
                     if !session_state.is_empty() {
@@ -251,18 +255,47 @@ where
                     }
                 }
 
-                Some(session_key) => {
-                    match status {
-                        SessionStatus::Changed => {
-                            let session_key = storage_backend
-                                .update(
-                                    session_key,
-                                    session_state,
-                                    &configuration.session.state_ttl,
-                                )
-                                .await
-                                .map_err(e500)?;
+                (Some(session_key), SessionStatus::Changed) => {
+                    let session_key = storage_backend
+                        .update(session_key, session_state, &configuration.session.state_ttl)
+                        .await
+                        .map_err(e500)?;
 
+                    set_session_cookie(
+                        res.response_mut().head_mut(),
+                        session_key,
+                        &configuration.cookie,
+                    )
+                    .map_err(e500)?;
+                }
+
+                (Some(session_key), SessionStatus::Renewed) => {
+                    storage_backend.delete(&session_key).await.map_err(e500)?;
+
+                    let session_key = storage_backend
+                        .save(session_state, &configuration.session.state_ttl)
+                        .await
+                        .map_err(e500)?;
+
+                    set_session_cookie(
+                        res.response_mut().head_mut(),
+                        session_key,
+                        &configuration.cookie,
+                    )
+                    .map_err(e500)?;
+                }
+
+                (Some(session_key), SessionStatus::Unchanged) => {
+                    if matches!(
+                        configuration.ttl_extension_policy,
+                        TtlExtensionPolicy::OnEveryRequest
+                    ) {
+                        storage_backend
+                            .update_ttl(&session_key, &configuration.session.state_ttl)
+                            .await
+                            .map_err(e500)?;
+
+                        if configuration.cookie.max_age.is_some() {
                             set_session_cookie(
                                 res.response_mut().head_mut(),
                                 session_key,
@@ -270,54 +303,7 @@ where
                             )
                             .map_err(e500)?;
                         }
-
-                        SessionStatus::Purged => {
-                            storage_backend.delete(&session_key).await.map_err(e500)?;
-
-                            delete_session_cookie(
-                                res.response_mut().head_mut(),
-                                &configuration.cookie,
-                            )
-                            .map_err(e500)?;
-                        }
-
-                        SessionStatus::Renewed => {
-                            storage_backend.delete(&session_key).await.map_err(e500)?;
-
-                            let session_key = storage_backend
-                                .save(session_state, &configuration.session.state_ttl)
-                                .await
-                                .map_err(e500)?;
-
-                            set_session_cookie(
-                                res.response_mut().head_mut(),
-                                session_key,
-                                &configuration.cookie,
-                            )
-                            .map_err(e500)?;
-                        }
-
-                        SessionStatus::Unchanged => {
-                            if matches!(
-                                configuration.ttl_extension_policy,
-                                TtlExtensionPolicy::OnEveryRequest
-                            ) {
-                                storage_backend
-                                    .update_ttl(&session_key, &configuration.session.state_ttl)
-                                    .await
-                                    .map_err(e500)?;
-
-                                if configuration.cookie.max_age.is_some() {
-                                    set_session_cookie(
-                                        res.response_mut().head_mut(),
-                                        session_key,
-                                        &configuration.cookie,
-                                    )
-                                    .map_err(e500)?;
-                                }
-                            }
-                        }
-                    };
+                    }
                 }
             }
 
