@@ -19,6 +19,7 @@ all-features = true
 [features]
 default = []
 cookie-session = []
+memory-session = ["dep:parking_lot"]
 redis-session = ["dep:redis"]
 redis-session-native-tls = ["redis-session", "redis/tokio-native-tls-comp"]
 redis-session-rustls = ["redis-session", "redis/tokio-rustls-comp"]
@@ -31,20 +32,24 @@ actix-web = { version = "4", default-features = false, features = ["cookies", "s
 anyhow = "1"
 derive_more = { version = "2", features = ["display", "error", "from"] }
 err-report = "0.1"
+impl-more = "0.3.12"
 rand = "0.10"
 serde = { version = "1" }
 serde_json = { version = "1" }
 tracing = "0.1"
+
+# memory-session
+parking_lot = { version = "0.12", optional = true }
 
 # redis-session
 redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager"], optional = true }
 deadpool-redis = { version = "0.23", optional = true }
 
 [dev-dependencies]
-actix-session = { path = ".", features = ["cookie-session", "redis-session"] }
+actix-session = { path = ".", features = ["cookie-session", "memory-session", "redis-session"] }
 actix-test = "0.1"
 actix-web = { version = "4", default-features = false, features = ["cookies", "secure-cookies", "macros"] }
-tokio = { version = "1.51", features = ["macros", "rt"] }
+tokio = { version = "1.51", features = ["macros", "rt", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [lints]

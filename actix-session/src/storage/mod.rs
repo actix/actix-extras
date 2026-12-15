@@ -5,6 +5,8 @@ mod cookie;
 #[cfg(any(feature = "cookie-session", feature = "redis-session", test))]
 mod format;
 mod interface;
+#[cfg(feature = "memory-session")]
+mod memory;
 #[cfg(feature = "redis-session")]
 mod redis_rs;
 mod session_key;
@@ -12,6 +14,8 @@ mod utils;
 
 #[cfg(feature = "cookie-session")]
 pub use self::cookie::CookieSessionStore;
+#[cfg(feature = "memory-session")]
+pub use self::memory::MemorySessionStore;
 #[cfg(feature = "redis-session")]
 pub use self::redis_rs::{RedisSessionStore, RedisSessionStoreBuilder};
 pub use self::{
