@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add an `error` field to session and Redis error events. `Session::remove_as` reports only the error category to keep session values private.
+- Add an `error` field to session and Redis error events. `Session::remove_as` reports the JSON type, requested Rust type, and error category without logging the session value.
 
 ## 0.12.0
 
