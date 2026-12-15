@@ -1,10 +1,11 @@
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
-use actix_web::{cookie::time::Duration, rt::time::Instant};
+use actix_web::{cookie::time::SignedDuration, rt::time::Instant};
 use anyhow::Context as _;
+use parking_lot::{Mutex, MutexGuard};
 
 use super::{
     generate_session_key, interface::SessionState, LoadError, SaveError, SessionKey, SessionStore,
@@ -89,11 +90,7 @@ pub struct MemorySessionStore {
     capacity: usize,
 }
 
-impl Default for MemorySessionStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+impl_more::impl_default_by_new!(MemorySessionStore);
 
 impl MemorySessionStore {
     /// Creates a store that holds up to 10,000 sessions.
@@ -117,7 +114,7 @@ impl MemorySessionStore {
     }
 
     fn sessions(&self) -> MutexGuard<'_, Sessions> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sessions = self.sessions.lock();
         let now = Instant::now();
 
         while sessions
@@ -135,7 +132,7 @@ impl MemorySessionStore {
         &self,
         key: Option<SessionKey>,
         state: SessionState,
-        ttl: Duration,
+        ttl: SignedDuration,
     ) -> anyhow::Result<SessionKey> {
         let mut sessions = self.sessions();
         let expires_at = deadline(ttl)?;
@@ -158,18 +155,6 @@ impl MemorySessionStore {
     }
 }
 
-fn deadline(ttl: Duration) -> anyhow::Result<Option<Instant>> {
-    if !ttl.is_positive() {
-        return Ok(None);
-    }
-
-    let expires_at = Instant::now()
-        .checked_add(ttl.try_into()?)
-        .context("session TTL is too large")?;
-
-    Ok(Some(expires_at))
-}
-
 impl SessionStore for MemorySessionStore {
     async fn load(&self, session_key: &SessionKey) -> Result<Option<SessionState>, LoadError> {
         Ok(self
@@ -182,7 +167,7 @@ impl SessionStore for MemorySessionStore {
     async fn save(
         &self,
         session_state: SessionState,
-        ttl: &Duration,
+        ttl: &SignedDuration,
     ) -> Result<SessionKey, SaveError> {
         self.write(None, session_state, *ttl)
             .map_err(SaveError::Other)
@@ -192,13 +177,17 @@ impl SessionStore for MemorySessionStore {
         &self,
         session_key: SessionKey,
         session_state: SessionState,
-        ttl: &Duration,
+        ttl: &SignedDuration,
     ) -> Result<SessionKey, UpdateError> {
         self.write(Some(session_key), session_state, *ttl)
             .map_err(UpdateError::Other)
     }
 
-    async fn update_ttl(&self, session_key: &SessionKey, ttl: &Duration) -> anyhow::Result<()> {
+    async fn update_ttl(
+        &self,
+        session_key: &SessionKey,
+        ttl: &SignedDuration,
+    ) -> anyhow::Result<()> {
         let mut sessions = self.sessions();
         let key = session_key.as_ref();
 
@@ -220,6 +209,18 @@ impl SessionStore for MemorySessionStore {
         self.sessions().remove(session_key.as_ref());
         Ok(())
     }
+}
+
+fn deadline(ttl: SignedDuration) -> anyhow::Result<Option<Instant>> {
+    if !ttl.is_positive() {
+        return Ok(None);
+    }
+
+    let expires_at = Instant::now()
+        .checked_add(ttl.try_into()?)
+        .context("Session TTL is too large")?;
+
+    Ok(Some(expires_at))
 }
 
 #[cfg(test)]
@@ -248,7 +249,7 @@ mod tests {
     async fn clones_share_state_and_invalidation() {
         let store = MemorySessionStore::new();
         let worker = store.clone();
-        let ttl = Duration::minutes(5);
+        let ttl = SignedDuration::minutes(5);
         let mut state = SessionState::new();
         state.insert("user".into(), json!({"id": 42}));
 
@@ -266,7 +267,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn update_preserves_live_keys_and_replaces_expired_keys() {
         let store = MemorySessionStore::new();
-        let ttl = Duration::seconds(2);
+        let ttl = SignedDuration::seconds(2);
         let key = store.save(SessionState::new(), &ttl).await.unwrap();
         let original = key.as_ref().to_owned();
         let mut state = SessionState::new();
@@ -288,7 +289,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn refresh_preserves_state_and_cannot_revive_an_expired_session() {
         let store = MemorySessionStore::new();
-        let ttl = Duration::milliseconds(500);
+        let ttl = SignedDuration::milliseconds(500);
         let mut state = SessionState::new();
         state.insert("counter".into(), json!(1));
         let key = store.save(state.clone(), &ttl).await.unwrap();
@@ -306,11 +307,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn capacity_uses_the_current_expiry_order() {
         let store = MemorySessionStore::with_capacity(2);
-        let ttl = Duration::seconds(2);
+        let ttl = SignedDuration::seconds(2);
         let first = store.save(SessionState::new(), &ttl).await.unwrap();
         let second = store.save(SessionState::new(), &ttl).await.unwrap();
         store
-            .update_ttl(&first, &Duration::seconds(5))
+            .update_ttl(&first, &SignedDuration::seconds(5))
             .await
             .unwrap();
 
@@ -330,19 +331,19 @@ mod tests {
     async fn non_positive_ttl_expires_immediately_without_evicting_live_sessions() {
         let store = MemorySessionStore::with_capacity(1);
         let key = store
-            .save(SessionState::new(), &Duration::minutes(1))
+            .save(SessionState::new(), &SignedDuration::minutes(1))
             .await
             .unwrap();
 
         let expired = store
-            .save(SessionState::new(), &Duration::ZERO)
+            .save(SessionState::new(), &SignedDuration::ZERO)
             .await
             .unwrap();
         assert!(store.load(&expired).await.unwrap().is_none());
         assert!(store.load(&key).await.unwrap().is_some());
 
         store
-            .update_ttl(&key, &Duration::seconds(-1))
+            .update_ttl(&key, &SignedDuration::seconds(-1))
             .await
             .unwrap();
         assert!(store.load(&key).await.unwrap().is_none());
