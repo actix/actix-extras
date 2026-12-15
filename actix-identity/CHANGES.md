@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Include the error and its sources in the `error` field for identity and session policy failures.
+## 0.10.1
+
+- Include the error and its sources in the `error` field for identity and session policy failure logs.
 
 ## 0.10.0
 
