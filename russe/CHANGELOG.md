@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Improve multiline message decoding performance by caching `data` field byte ranges.
+
 ## 0.5.0
 
 - The `Message::data` field is now an `Option<ByteString>`.
