@@ -54,6 +54,31 @@ fn encode_into_bytestring_multiline_message(b: Bencher<'_, '_>) {
     );
 }
 
+#[divan::bench(
+    args = [(2, "lf"), (64, "lf"), (64, "cr"), (64, "crlf"), (4096, "lf"), (4096, "cr"), (4096, "crlf")],
+    sample_size = 16,
+)]
+fn encode_into_bytestring_multiline_line_endings(b: Bencher<'_, '_>, (lines, kind): (usize, &str)) {
+    let ending = match kind {
+        "lf" => "\n",
+        "cr" => "\r",
+        "crlf" => "\r\n",
+        _ => unreachable!(),
+    };
+    let data = format!("0123456789abcde{ending}").repeat(lines);
+    let expected = format!("data: 0123456789abcde{ending}").repeat(lines) + "data: \n\n";
+
+    bench_event(b, Event::Message(data_message(data)), &expected);
+}
+
+#[divan::bench(args = [2, 64, 1024], sample_size = 16)]
+fn encode_into_bytestring_multiline_comment(b: Bencher<'_, '_>, lines: usize) {
+    let comment = "0123456789abcde\n".repeat(lines);
+    let expected = ": 0123456789abcde\n".repeat(lines) + ": \n\n";
+
+    bench_event(b, Event::Comment(comment.into()), &expected);
+}
+
 #[divan::bench(args = [6, 32, 1024], sample_size = 32)]
 fn encode_codec_message_fields_reused_buffer(b: Bencher<'_, '_>, size: usize) {
     let field = ByteString::from("x".repeat(size));
