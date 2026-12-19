@@ -147,14 +147,14 @@ impl MessageStream {
         }
     }
 
-    /// Automatically replies to each PING frame with a PONG frame that contains the same payload.
+    /// Automatically replies to each Ping frame with a Pong frame that contains the same payload.
     ///
-    /// By default, the stream yields PING frames for the application to handle. With this option,
-    /// the stream consumes PING frames as you poll it. It still yields incoming PONG frames.
+    /// By default, the stream yields Ping frames for the application to handle. With this option,
+    /// the stream consumes Ping frames as you poll it. It still yields incoming Pong frames.
     ///
     /// Messages sent through [`Session`] take priority over automatic replies whenever both are
     /// ready. Automatic replies use a separate bounded queue. If it fills, the stream waits for
-    /// space before it yields the next message. A CLOSE frame sent through [`Session`] ends the
+    /// space before it yields the next message. A Close frame sent through [`Session`] ends the
     /// response and discards unsent automatic replies.
     ///
     /// Closing the [`Session`] or dropping its last handle cancels any reply still waiting for
@@ -346,7 +346,7 @@ impl Stream for MessageStream {
                         // The output closed. Keep draining buffered input.
                         Poll::Ready(Err(_)) => self.pong_tx = Some(PongSender::Closed),
                         Poll::Pending => {
-                            // Keep the PING across polls, even if the caller cancels recv().
+                            // Keep the Ping across polls, even if the caller cancels recv().
                             self.messages.push_front(Message::Ping(bytes));
                             return Poll::Pending;
                         }
@@ -641,7 +641,7 @@ pub(crate) mod tests {
         SinkExt::close(&mut session).await.unwrap();
         assert!(flag.0.load(Ordering::Relaxed));
 
-        // The buffered CLOSE must be available even though the queue is still full.
+        // The buffered Close must be available even though the queue is still full.
         assert!(matches!(
             stream.recv().now_or_never(),
             Some(Some(Ok(Message::Close(None))))
@@ -736,7 +736,7 @@ pub(crate) mod tests {
             ])
             .await;
 
-        // Cancel recv() while the second PONG frame waits for space.
+        // Cancel recv() while the second Pong frame waits for space.
         assert!(stream.recv().now_or_never().is_none());
         assert_eq!(next_frame(&mut body).as_ref(), b"\x8a\x03one");
 
@@ -1170,12 +1170,12 @@ pub(crate) mod tests {
 
         let bytes = stream.next().await.unwrap().unwrap();
 
-        assert_eq!(bytes[0], 0x89, "FIN + PING opcode");
+        assert_eq!(bytes[0], 0x89, "FIN + Ping opcode");
         assert_eq!(bytes[1] & 0x80, 0, "server frames must not be masked");
         assert_eq!(
             (bytes[1] & 0x7F) as usize,
             super::MAX_CONTROL_PAYLOAD_BYTES,
-            "PING frame payload must be <= 125 bytes"
+            "Ping payload must be <= 125 bytes"
         );
 
         let mut buf = BytesMut::from(&bytes[..]);
@@ -1186,7 +1186,7 @@ pub(crate) mod tests {
             Frame::Ping(pl) => {
                 assert_eq!(pl, expected);
             }
-            other => panic!("expected PING frame, got: {other:?}"),
+            other => panic!("expected Ping frame, got: {other:?}"),
         }
 
         assert!(buf.is_empty(), "should decode entire buffer");
@@ -1207,12 +1207,12 @@ pub(crate) mod tests {
 
         let bytes = stream.next().await.unwrap().unwrap();
 
-        assert_eq!(bytes[0], 0x8A, "FIN + PONG opcode");
+        assert_eq!(bytes[0], 0x8A, "FIN + Pong opcode");
         assert_eq!(bytes[1] & 0x80, 0, "server frames must not be masked");
         assert_eq!(
             (bytes[1] & 0x7F) as usize,
             super::MAX_CONTROL_PAYLOAD_BYTES,
-            "PONG frame payload must be <= 125 bytes"
+            "Pong payload must be <= 125 bytes"
         );
 
         let mut buf = BytesMut::from(&bytes[..]);
@@ -1223,7 +1223,7 @@ pub(crate) mod tests {
             Frame::Pong(pl) => {
                 assert_eq!(pl, expected);
             }
-            other => panic!("expected PONG frame, got: {other:?}"),
+            other => panic!("expected Pong frame, got: {other:?}"),
         }
 
         assert!(buf.is_empty(), "should decode entire buffer");

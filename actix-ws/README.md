@@ -17,9 +17,9 @@
 
 ## Example
 
-Call `auto_pong()` to reply to PING frames automatically as you read messages. Each PONG frame carries the same payload as the corresponding PING frame. Omit `auto_pong()` to handle PING frames yourself.
+Call `auto_pong()` to reply to Ping frames automatically as you read messages. Each Pong frame carries the same payload as the corresponding Ping frame. Omit `auto_pong()` to handle Ping frames yourself.
 
-When both are ready, the server sends messages from `Session` before automatic PONG frames. Sending a CLOSE frame discards any unsent automatic replies.
+When both are ready, the server sends messages from `Session` before automatic Pong frames. Sending a Close frame discards any unsent automatic replies.
 
 ```rust
 use actix_web::{middleware::Logger, web, App, HttpRequest, HttpServer, Responder};

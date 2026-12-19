@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add `MessageStream::auto_pong()` and `AggregatedMessageStream::auto_pong()` to reply to PING frames automatically.
+- Add `MessageStream::auto_pong()` and `AggregatedMessageStream::auto_pong()` to reply to Ping frames automatically.
 
 ## 0.4.1
 

@@ -2,7 +2,7 @@
 //!
 //! Use the [`WebSocket`] extractor to accept a connection. Return its response from the handler
 //! and spawn a task to handle messages. Call [`AggregatedMessageStream::auto_pong()`] to reply to
-//! PING frames automatically as you read messages.
+//! Ping frames automatically as you read messages.
 //!
 //! # Examples
 //!
@@ -25,7 +25,7 @@
 //!                 // client sent message
 //!                 message = stream.recv() => message,
 //!
-//!                 // send a PING frame every five seconds as a heartbeat
+//!                 // send a heartbeat ping every five seconds
 //!                 _ = interval.tick() => {
 //!                     if session.ping(b"").await.is_err() {
 //!                         // client has disconnected without warning
@@ -96,7 +96,7 @@ pub use self::{
 /// Begin handling websocket traffic
 ///
 /// To negotiate sub-protocols via `Sec-WebSocket-Protocol`, use [`handle_with_protocols()`].
-/// To reply to PING frames automatically, use [`MessageStream::auto_pong()`].
+/// To reply to Ping frames automatically, use [`MessageStream::auto_pong()`].
 ///
 /// ```no_run
 /// use std::io;

@@ -28,10 +28,10 @@ pub enum AggregatedMessage {
     /// Binary message.
     Binary(Bytes),
 
-    /// PING frame.
+    /// Ping message.
     Ping(Bytes),
 
-    /// PONG frame.
+    /// Pong message.
     Pong(Bytes),
 
     /// Close message with optional reason.
@@ -61,7 +61,7 @@ impl AggregatedMessageStream {
         }
     }
 
-    /// Automatically replies to PING frames as you poll the stream and omits them from the messages
+    /// Automatically replies to Ping frames as you poll the stream and omits them from the messages
     /// it yields. See [`MessageStream::auto_pong()`] for details.
     #[must_use]
     pub fn auto_pong(mut self) -> Self {
@@ -472,7 +472,7 @@ mod tests {
                     stream.as_mut().poll_next(cx),
                     Poll::Ready(Some(Ok(AggregatedMessage::Ping(_))))
                 ),
-                "expected PING frame after overflow"
+                "expected ping frame after overflow"
             );
 
             assert!(

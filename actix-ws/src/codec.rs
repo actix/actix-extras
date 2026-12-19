@@ -57,10 +57,10 @@ pub enum CodecMessage<T> {
     /// Successfully decoded application message.
     Item(T),
 
-    /// PING frame.
+    /// Ping message.
     Ping(Bytes),
 
-    /// PONG frame.
+    /// Pong message.
     Pong(Bytes),
 
     /// Close message with optional reason.
@@ -183,7 +183,7 @@ where
     /// Encodes `item` and sends it as a WebSocket message.
     ///
     /// This method only sends text or binary frames. Use the underlying [`Session`] for control
-    /// frames (PING, PONG, and CLOSE).
+    /// frames (ping/pong/close).
     pub async fn send(&mut self, item: &T) -> Result<(), CodecSendError<C::Error>> {
         let msg = self.codec.encode(item).map_err(CodecSendError::Codec)?;
 
@@ -389,7 +389,7 @@ mod tests {
         tx.send(Message::Ping(Bytes::from_static(b"hi"))).await;
         match stream.recv().await.unwrap().unwrap() {
             CodecMessage::Ping(bytes) => assert_eq!(bytes, Bytes::from_static(b"hi")),
-            other => panic!("expected PING frame, got: {other:?}"),
+            other => panic!("expected ping, got: {other:?}"),
         }
     }
 
