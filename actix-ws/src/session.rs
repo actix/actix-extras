@@ -105,12 +105,11 @@ impl Session {
         self.send_message(Message::Binary(msg.into())).await
     }
 
-    /// Pings the client.
+    /// Sends a PING frame to the client.
     ///
-    /// For many applications, it will be important to send regular pings to keep track of if the
-    /// client has disconnected
+    /// Send PING frames at regular intervals to detect when the client disconnects.
     ///
-    /// Ping payloads longer than 125 bytes are truncated to comply with RFC 6455 control frame
+    /// PING frame payloads longer than 125 bytes are truncated to comply with RFC 6455 control frame
     /// size limits.
     ///
     /// ```no_run
@@ -131,9 +130,9 @@ impl Session {
             .await
     }
 
-    /// Pongs the client.
+    /// Sends a PONG frame to the client.
     ///
-    /// Pong payloads longer than 125 bytes are truncated to comply with RFC 6455 control frame
+    /// PONG frame payloads longer than 125 bytes are truncated to comply with RFC 6455 control frame
     /// size limits.
     ///
     /// ```no_run
@@ -161,8 +160,7 @@ impl Session {
     /// Be wary of this method. Continuations represent multiple frames that, when combined, are
     /// presented as a single message. They are useful when the entire contents of a message are
     /// not available all at once. However, continuations MUST NOT be interrupted by other Text or
-    /// Binary messages. Control messages such as Ping, Pong, or Close are allowed to interrupt a
-    /// continuation.
+    /// Binary messages. PING, PONG, and CLOSE frames can interrupt a continuation.
     ///
     /// Continuations must be initialized with a First variant, and must be terminated by a Last
     /// variant, with only Continue variants sent in between.

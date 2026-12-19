@@ -17,21 +17,19 @@
 
 ## Example
 
+Call `auto_pong()` to reply to PING frames automatically as you read messages. Each PONG frame carries the same payload as the corresponding PING frame. Omit `auto_pong()` to handle PING frames yourself.
+
 ```rust
 use actix_web::{middleware::Logger, web, App, HttpRequest, HttpServer, Responder};
 use actix_ws::Message;
 
 async fn ws(req: HttpRequest, body: web::Payload) -> actix_web::Result<impl Responder> {
-    let (response, mut session, mut msg_stream) = actix_ws::handle(&req, body)?;
+    let (response, session, msg_stream) = actix_ws::handle(&req, body)?;
+    let mut msg_stream = msg_stream.auto_pong();
 
     actix_web::rt::spawn(async move {
         while let Some(Ok(msg)) = msg_stream.recv().await {
             match msg {
-                Message::Ping(bytes) => {
-                    if session.pong(&bytes).await.is_err() {
-                        return;
-                    }
-                }
                 Message::Text(msg) => println!("Got text: {msg}"),
                 _ => break,
             }

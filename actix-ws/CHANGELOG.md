@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `MessageStream::auto_pong()` and `AggregatedMessageStream::auto_pong()` to reply to PING frames automatically.
+
 ## 0.4.1
 
 - Add `WebSocket` extractor.
