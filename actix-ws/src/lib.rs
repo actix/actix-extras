@@ -79,7 +79,6 @@ use actix_http::{
     ws::handshake,
 };
 use actix_web::{http::header, web, HttpRequest, HttpResponse};
-use tokio::sync::{mpsc::channel, oneshot};
 
 mod aggregated;
 pub mod codec;
@@ -166,19 +165,11 @@ fn handle_payload(
     protocols: &[&str],
 ) -> Result<(HttpResponse, Session, MessageStream), actix_web::Error> {
     let mut response = handshake_with_protocols(req, protocols)?;
-    let (tx, rx) = channel(32);
-    let (connection_closed_tx, connection_closed_rx) = oneshot::channel();
-    let session = Session::new(tx);
-    let stream = MessageStream::new(body).with_connection(connection_closed_rx, &session);
+    let (response_body, session, stream) = stream::connection(body, 32);
 
     Ok((
         response
-            .message_body(
-                BodyStream::new(
-                    StreamingBody::new(rx).with_connection_close_signal(connection_closed_tx),
-                )
-                .boxed(),
-            )?
+            .message_body(BodyStream::new(response_body).boxed())?
             .into(),
         session,
         stream,
@@ -267,8 +258,14 @@ mod tests {
 
     #[tokio::test]
     async fn auto_pong_during_continuation() {
+        use std::{future::poll_fn, pin::Pin};
+
+        use actix_web::body::MessageBody as _;
+        use futures_util::FutureExt as _;
+
         let (mut client, payload) = payload_pair(1);
         let (response, session, stream) = handle_payload(&ws_request(None), payload, &[]).unwrap();
+        let mut body = response.into_body();
         let mut stream = stream.aggregate_continuations().auto_pong();
 
         client
@@ -276,6 +273,20 @@ mod tests {
                 Message::Continuation(Item::FirstText("he".into())),
                 Message::Ping(b"\xff\x00"[..].into()),
                 Message::Ping(Default::default()),
+            ])
+            .await;
+
+        // The replies must be ready before the client sends the final fragment.
+        assert!(stream.recv().now_or_never().is_none());
+        let replies = poll_fn(|cx| Pin::new(&mut body).poll_next(cx))
+            .now_or_never()
+            .expect("expected automatic replies")
+            .unwrap()
+            .unwrap();
+        assert_eq!(replies.as_ref(), b"\x8a\x02\xff\x00\x8a\x00");
+
+        client
+            .send_many(vec![
                 Message::Continuation(Item::Last("llo".into())),
                 Message::Pong("heartbeat".into()),
                 Message::Close(None),
@@ -296,10 +307,8 @@ mod tests {
         );
 
         session.close(None).await.unwrap();
-        let body = actix_web::body::to_bytes(response.into_body())
-            .await
-            .unwrap();
-        assert_eq!(body.as_ref(), b"\x8a\x02\xff\x00\x8a\x00\x88\x00");
+        let body = actix_web::body::to_bytes(body).await.unwrap();
+        assert_eq!(body.as_ref(), b"\x88\x00");
     }
 
     #[test]
