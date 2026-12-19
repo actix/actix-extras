@@ -4,16 +4,17 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex, Weak,
     },
-    task::{Context, Poll},
+    task::{ready, Context, Poll, Waker},
 };
 
 use actix_http::ws::{CloseReason, Item, Message};
 use actix_web::web::Bytes;
 use bytestring::ByteString;
+use futures_core::future::BoxFuture;
 use futures_sink::Sink;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{error::TrySendError, Sender, WeakSender};
 use tokio_util::sync::PollSender;
 
 // RFC 6455: Control frames MUST have payload length <= 125 bytes.
@@ -29,7 +30,91 @@ const MAX_CLOSE_REASON_BYTES: usize = MAX_CONTROL_PAYLOAD_BYTES - 2;
 #[derive(Clone)]
 pub struct Session {
     inner: Option<PollSender<Message>>,
-    closed: Arc<AtomicBool>,
+    state: Arc<SessionState>,
+}
+
+struct SessionState {
+    closed: AtomicBool,
+    tx: WeakSender<Message>,
+    pending_pong: Mutex<Option<PendingPong>>,
+}
+
+// Only the session owns the reservation. Dropping the last handle releases it even if the
+// application cancelled recv() and never polls the message stream again.
+struct PendingPong {
+    send: BoxFuture<'static, ()>,
+    waker: Waker,
+}
+
+impl SessionState {
+    fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+        let pending = self.pending_pong.lock().unwrap().take();
+
+        // Cancelling the send also removes the channel's wake-up for the waiting stream.
+        if let Some(PendingPong { send, waker }) = pending {
+            drop(send);
+            waker.wake();
+        }
+    }
+}
+
+impl Drop for SessionState {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+pub(super) struct PongSender(Weak<SessionState>);
+
+impl PongSender {
+    pub(super) fn poll_send(&self, cx: &mut Context<'_>, bytes: &Bytes) -> Poll<()> {
+        let Some(state) = self.0.upgrade() else {
+            return Poll::Ready(());
+        };
+
+        let mut pending = state.pending_pong.lock().unwrap();
+        if state.closed.load(Ordering::Relaxed) {
+            return Poll::Ready(());
+        }
+
+        let pong = match pending.as_mut() {
+            Some(pong) => {
+                pong.waker.clone_from(cx.waker());
+                pong
+            }
+            None => {
+                let Some(tx) = state.tx.upgrade() else {
+                    return Poll::Ready(());
+                };
+
+                // Only a full queue needs a retry. If the output closed, drain buffered input.
+                let Err(TrySendError::Full(msg)) = tx.try_send(Message::Pong(bytes.clone())) else {
+                    return Poll::Ready(());
+                };
+
+                pending.insert(PendingPong {
+                    send: Box::pin(async move {
+                        let _ = tx.send(msg).await;
+                    }),
+                    waker: cx.waker().clone(),
+                })
+            }
+        };
+
+        ready!(pong.send.as_mut().poll(cx));
+        *pending = None;
+        Poll::Ready(())
+    }
+}
+
+impl Drop for PongSender {
+    fn drop(&mut self) {
+        // A dropped stream must release any reserved capacity for other senders.
+        if let Some(state) = self.0.upgrade() {
+            state.pending_pong.lock().unwrap().take();
+        }
+    }
 }
 
 /// The error representing a closed websocket session
@@ -47,13 +132,21 @@ impl std::error::Error for Closed {}
 impl Session {
     pub(super) fn new(inner: Sender<Message>) -> Self {
         Session {
+            state: Arc::new(SessionState {
+                closed: AtomicBool::new(false),
+                tx: inner.downgrade(),
+                pending_pong: Mutex::new(None),
+            }),
             inner: Some(PollSender::new(inner)),
-            closed: Arc::new(AtomicBool::new(false)),
         }
     }
 
+    pub(super) fn pong_sender(&self) -> PongSender {
+        PongSender(Arc::downgrade(&self.state))
+    }
+
     fn pre_check(&mut self) {
-        if self.closed.load(Ordering::Relaxed) {
+        if self.state.closed.load(Ordering::Relaxed) {
             self.inner.take();
         }
     }
@@ -209,7 +302,7 @@ impl Session {
         }
 
         if self.inner.is_some() {
-            self.closed.store(true, Ordering::Relaxed);
+            self.state.close();
             self.send_message_inner(Message::Close(reason)).await
         } else {
             Err(Closed)
@@ -256,7 +349,7 @@ impl Sink<Message> for Session {
     }
 
     fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.closed.store(true, Ordering::Relaxed);
+        self.state.close();
         if let Some(inner) = self.inner.as_mut() {
             match Pin::new(inner).poll_close(cx) {
                 Poll::Ready(Ok(())) => Poll::Ready(Ok(())),

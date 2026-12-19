@@ -16,13 +16,10 @@ use actix_web::{
     Error,
 };
 use bytestring::ByteString;
-use futures_core::{future::BoxFuture, stream::Stream};
-use tokio::sync::{
-    mpsc::{error::TrySendError, Receiver, WeakSender},
-    oneshot,
-};
+use futures_core::stream::Stream;
+use tokio::sync::{mpsc::Receiver, oneshot};
 
-use crate::AggregatedMessageStream;
+use crate::{session::PongSender, AggregatedMessageStream, Session};
 
 // RFC 6455: Control frames MUST have payload length <= 125 bytes.
 // Close payload is: 2-byte close code + optional UTF-8 reason, therefore the reason is <= 123 bytes.
@@ -64,9 +61,9 @@ impl StreamingBody {
 pub struct MessageStream {
     payload: Payload,
     connection_closed: Option<oneshot::Receiver<()>>,
-    pong_tx: Option<WeakSender<Message>>,
+    pong_tx: Option<PongSender>,
     auto_pong: bool,
-    pending_pong: Option<BoxFuture<'static, ()>>,
+    pending_pong: Option<Bytes>,
 
     messages: VecDeque<Message>,
     buf: BytesMut,
@@ -92,10 +89,10 @@ impl MessageStream {
     pub(super) fn with_connection(
         mut self,
         connection_closed: oneshot::Receiver<()>,
-        pong_tx: WeakSender<Message>,
+        session: &Session,
     ) -> Self {
         self.connection_closed = Some(connection_closed);
-        self.pong_tx = Some(pong_tx);
+        self.pong_tx = Some(session.pong_sender());
         self
     }
 
@@ -105,8 +102,8 @@ impl MessageStream {
     /// the stream consumes PING frames as you poll it. It still yields incoming PONG frames. If the
     /// outgoing queue is full, the stream waits for space before it yields the next message.
     ///
-    /// Keep the [`Session`](crate::Session) open to send replies. For typed messages, call this
-    /// method before [`with_codec()`](Self::with_codec).
+    /// Closing the [`Session`] or dropping its last handle cancels any reply still waiting for
+    /// queue space. For typed messages, call this method before [`with_codec()`](Self::with_codec).
     #[must_use]
     pub fn auto_pong(mut self) -> Self {
         self.auto_pong = true;
@@ -255,24 +252,18 @@ impl Stream for MessageStream {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         loop {
-            if let Some(send) = &mut self.pending_pong {
-                ready!(send.as_mut().poll(cx));
+            if let Some(bytes) = &self.pending_pong {
+                if let Some(tx) = &self.pong_tx {
+                    ready!(tx.poll_send(cx, bytes));
+                }
+
                 self.pending_pong = None;
             }
 
             match ready!(self.as_mut().poll_message(cx)) {
                 Some(Ok(Message::Ping(bytes))) if self.auto_pong => {
-                    // The stream must not keep the connection open after the last session drops.
-                    let Some(tx) = self.pong_tx.as_ref().and_then(WeakSender::upgrade) else {
-                        continue;
-                    };
-
-                    // Keep the send across polls, even if the caller cancels recv().
-                    if let Err(TrySendError::Full(pong)) = tx.try_send(Message::Pong(bytes)) {
-                        self.pending_pong = Some(Box::pin(async move {
-                            let _ = tx.send(pong).await;
-                        }));
-                    }
+                    // Keep the payload across polls, even if the caller cancels recv().
+                    self.pending_pong = Some(bytes);
                 }
                 msg @ Some(Ok(Message::Close(_))) => {
                     self.pong_tx = None;
@@ -378,7 +369,7 @@ pub(crate) mod tests {
 
     use actix_http::{error::PayloadError, ws::ProtocolError};
     use futures_core::Stream;
-    use futures_util::FutureExt as _;
+    use futures_util::{FutureExt as _, SinkExt, StreamExt as _};
     use tokio::sync::{
         mpsc::{Receiver, Sender},
         oneshot,
@@ -387,6 +378,7 @@ pub(crate) mod tests {
     use super::{
         Bytes, BytesMut, Codec, Decoder, Encoder, Message, MessageStream, Payload, StreamingBody,
     };
+    use crate::Session;
 
     pub(crate) struct PayloadReceiver {
         rx: Receiver<Bytes>,
@@ -432,18 +424,152 @@ pub(crate) mod tests {
         )
     }
 
+    fn auto_pong_pair() -> (PayloadSender, Session, MessageStream, StreamingBody) {
+        let (client, payload) = payload_pair(1);
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (closed_tx, closed_rx) = oneshot::channel();
+        let session = Session::new(tx);
+        let stream = MessageStream::new(payload)
+            .with_connection(closed_rx, &session)
+            .auto_pong();
+        let body = StreamingBody::new(rx).with_connection_close_signal(closed_tx);
+
+        (client, session, stream, body)
+    }
+
+    fn next_frame(body: &mut StreamingBody) -> Bytes {
+        body.next()
+            .now_or_never()
+            .expect("expected a queued frame")
+            .expect("response ended before the queued frame")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pending_auto_pong_does_not_keep_session_alive() {
+        let (mut client, mut session, mut stream, mut body) = auto_pong_pair();
+        session.text("x").await.unwrap();
+        client.send(Message::Ping("pending".into())).await;
+
+        // Cancel recv() with a full queue and leave the stream idle.
+        assert!(stream.recv().now_or_never().is_none());
+        drop(session);
+
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x81\x01x");
+        assert!(matches!(body.next().now_or_never(), Some(None)));
+    }
+
+    #[tokio::test]
+    async fn auto_pong_respects_sink_close_with_idle_clone() {
+        let (mut client, mut session, mut stream, mut body) = auto_pong_pair();
+        let _idle = session.clone();
+        SinkExt::close(&mut session).await.unwrap();
+
+        client.send(Message::Ping("late".into())).await;
+        assert!(stream.recv().now_or_never().is_none());
+        assert!(body.next().now_or_never().is_none());
+    }
+
+    #[tokio::test]
+    async fn pending_auto_pong_respects_sink_close() {
+        use std::{
+            sync::{
+                atomic::{AtomicBool, Ordering},
+                Arc,
+            },
+            task::{Wake, Waker},
+        };
+
+        #[derive(Default)]
+        struct WakeFlag(AtomicBool);
+
+        impl Wake for WakeFlag {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let (mut client, mut session, mut stream, mut body) = auto_pong_pair();
+        let _idle = session.clone();
+        session.text("x").await.unwrap();
+        client
+            .send_many(vec![Message::Ping("pending".into()), Message::Close(None)])
+            .await;
+        // Replace the cancelled receive's waker with the current reader's waker.
+        assert!(stream.recv().now_or_never().is_none());
+        let flag = Arc::new(WakeFlag::default());
+        let waker = Waker::from(flag.clone());
+        let mut cx = Context::from_waker(&waker);
+        assert!(Pin::new(&mut stream).poll_next(&mut cx).is_pending());
+        assert!(!flag.0.load(Ordering::Relaxed));
+
+        SinkExt::close(&mut session).await.unwrap();
+        assert!(flag.0.load(Ordering::Relaxed));
+
+        // The buffered CLOSE must be available even though the queue is still full.
+        assert!(matches!(
+            stream.recv().now_or_never(),
+            Some(Some(Ok(Message::Close(None))))
+        ));
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x81\x01x");
+        assert!(body.next().now_or_never().is_none());
+    }
+
+    #[tokio::test]
+    async fn dropping_stream_releases_auto_pong_reservation() {
+        let (mut client, mut session, mut stream, mut body) = auto_pong_pair();
+        session.text("x").await.unwrap();
+        client.send(Message::Ping("pending".into())).await;
+        assert!(stream.recv().now_or_never().is_none());
+
+        // Drain the queue so the waiting PONG reserves the only available slot.
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x81\x01x");
+        drop(stream);
+
+        assert!(matches!(session.text("y").now_or_never(), Some(Ok(()))));
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x81\x01y");
+    }
+
+    #[tokio::test]
+    async fn session_close_releases_auto_pong_reservation() {
+        let (mut client, mut session, mut stream, mut body) = auto_pong_pair();
+        session.text("x").await.unwrap();
+        client.send(Message::Ping("pending".into())).await;
+        assert!(stream.recv().now_or_never().is_none());
+
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x81\x01x");
+        assert!(matches!(session.close(None).now_or_never(), Some(Ok(()))));
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x88\x00");
+        assert!(matches!(body.next().now_or_never(), Some(None)));
+    }
+
+    #[tokio::test]
+    async fn auto_pong_drains_input_after_body_drop() {
+        let (mut client, mut session, mut stream, body) = auto_pong_pair();
+        session.text("x").await.unwrap();
+        client
+            .send_many(vec![
+                Message::Ping("pending".into()),
+                Message::Ping("late".into()),
+                Message::Text("buffered".into()),
+            ])
+            .await;
+        assert!(stream.recv().now_or_never().is_none());
+
+        drop(body);
+        assert!(
+            matches!(stream.recv().now_or_never(), Some(Some(Ok(Message::Text(text)))) if text == "buffered")
+        );
+        assert!(matches!(stream.recv().now_or_never(), Some(None)));
+    }
+
     #[tokio::test]
     async fn auto_pong_replies_while_waiting_for_data_until_close() {
-        let (mut client, payload) = payload_pair(1);
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        let (_closed_tx, closed_rx) = oneshot::channel();
-        let mut stream = MessageStream::new(payload)
-            .with_connection(closed_rx, tx.downgrade())
-            .auto_pong();
+        let (mut client, _session, mut stream, mut body) = auto_pong_pair();
 
         client.send(Message::Ping("hello".into())).await;
         assert!(stream.recv().now_or_never().is_none());
-        assert!(matches!(rx.try_recv(), Ok(Message::Pong(bytes)) if bytes == "hello"));
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x8a\x05hello");
 
         client.send(Message::Close(None)).await;
         assert!(matches!(
@@ -454,17 +580,12 @@ pub(crate) mod tests {
         client.send(Message::Ping("late".into())).await;
         drop(client);
         assert!(stream.recv().await.is_none());
-        assert!(rx.try_recv().is_err());
+        assert!(body.next().now_or_never().is_none());
     }
 
     #[tokio::test]
     async fn auto_pong_resumes_after_backpressure() {
-        let (mut client, payload) = payload_pair(1);
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        let (_closed_tx, closed_rx) = oneshot::channel();
-        let mut stream = MessageStream::new(payload)
-            .with_connection(closed_rx, tx.downgrade())
-            .auto_pong();
+        let (mut client, session, mut stream, mut body) = auto_pong_pair();
 
         client
             .send_many(vec![
@@ -476,13 +597,13 @@ pub(crate) mod tests {
 
         // Cancel recv() while the second PONG frame waits for space.
         assert!(stream.recv().now_or_never().is_none());
-        assert!(matches!(rx.try_recv(), Ok(Message::Pong(bytes)) if bytes == "one"));
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x8a\x03one");
 
         assert!(matches!(stream.recv().await, Some(Ok(Message::Text(text))) if text == "next"));
-        assert!(matches!(rx.try_recv(), Ok(Message::Pong(bytes)) if bytes == "two"));
+        assert_eq!(next_frame(&mut body).as_ref(), b"\x8a\x03two");
 
-        drop(tx);
-        assert!(matches!(rx.recv().now_or_never(), Some(None)));
+        drop(session);
+        assert!(matches!(body.next().now_or_never(), Some(None)));
     }
 
     #[tokio::test]
@@ -655,8 +776,9 @@ pub(crate) mod tests {
                 payload: Box::pin(PendingPayload)
                     as Pin<Box<dyn Stream<Item = Result<Bytes, PayloadError>>>>,
             };
+            let session = Session::new(tx);
             let message_stream =
-                MessageStream::new(payload).with_connection(connection_closed_rx, tx.downgrade());
+                MessageStream::new(payload).with_connection(connection_closed_rx, &session);
             let mut stream = std::pin::pin!(message_stream);
 
             let poll = stream.as_mut().poll_next(cx);

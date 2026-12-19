@@ -168,7 +168,8 @@ fn handle_payload(
     let mut response = handshake_with_protocols(req, protocols)?;
     let (tx, rx) = channel(32);
     let (connection_closed_tx, connection_closed_rx) = oneshot::channel();
-    let stream = MessageStream::new(body).with_connection(connection_closed_rx, tx.downgrade());
+    let session = Session::new(tx);
+    let stream = MessageStream::new(body).with_connection(connection_closed_rx, &session);
 
     Ok((
         response
@@ -179,7 +180,7 @@ fn handle_payload(
                 .boxed(),
             )?
             .into(),
-        Session::new(tx),
+        session,
         stream,
     ))
 }
