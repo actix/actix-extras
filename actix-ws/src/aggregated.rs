@@ -28,10 +28,10 @@ pub enum AggregatedMessage {
     /// Binary message.
     Binary(Bytes),
 
-    /// Ping message.
+    /// PING frame.
     Ping(Bytes),
 
-    /// Pong message.
+    /// PONG frame.
     Pong(Bytes),
 
     /// Close message with optional reason.
@@ -59,6 +59,14 @@ impl AggregatedMessageStream {
             continuation_kind: ContinuationKind::Binary,
             overflowed: false,
         }
+    }
+
+    /// Automatically replies to PING frames as you poll the stream and omits them from the messages
+    /// it yields. See [`MessageStream::auto_pong()`] for details.
+    #[must_use]
+    pub fn auto_pong(mut self) -> Self {
+        self.stream = self.stream.auto_pong();
+        self
     }
 
     /// Sets the maximum allowed size for aggregated continuations, in bytes.
@@ -464,7 +472,7 @@ mod tests {
                     stream.as_mut().poll_next(cx),
                     Poll::Ready(Some(Ok(AggregatedMessage::Ping(_))))
                 ),
-                "expected ping frame after overflow"
+                "expected PING frame after overflow"
             );
 
             assert!(
