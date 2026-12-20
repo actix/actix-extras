@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `InvalidUtf8::from_protocol_error()` to identify invalid UTF-8 in fragmented text messages. [#816]
+
+[#816]: https://github.com/actix/actix-extras/issues/816
+
 ## 0.4.1
 
 - Add `WebSocket` extractor.

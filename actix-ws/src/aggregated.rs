@@ -480,6 +480,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn utf8_split_across_three_frames() {
+        use futures_util::FutureExt;
+
+        for middle in [b"\x82", b"("] {
+            let (mut tx, rx) = payload_pair(1);
+            let mut stream = MessageStream::new(rx).aggregate_continuations();
+
+            // Replacing the middle byte of '€' with '(' breaks the UTF-8 sequence.
+            for item in [
+                Item::FirstText(Bytes::from_static(b"\xe2")),
+                Item::Continue(Bytes::from_static(middle)),
+            ] {
+                tx.send(Message::Continuation(item)).await;
+                assert!(stream.recv().now_or_never().is_none());
+            }
+
+            let last = Item::Last(Bytes::from_static(b"\xac"));
+            tx.send(Message::Continuation(last)).await;
+            drop(tx);
+
+            let result = stream.recv().await.expect("expected an aggregated message");
+            if middle == b"\x82" {
+                assert_eq!(result.unwrap(), AggregatedMessage::Text("€".into()));
+            } else {
+                let err = result.unwrap_err();
+                assert!(super::InvalidUtf8::from_protocol_error(&err).is_some());
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn stream_closes() {
         std::future::poll_fn(move |cx| {
             let (tx, rx) = payload_pair(8);
