@@ -248,25 +248,23 @@ fn emit_event_on_error<B: 'static>(outcome: &Result<ServiceResponse<B>, actix_we
         Ok(response) => {
             if let Some(err) = response.response().error() {
                 // use the status code already constructed for the outgoing HTTP response
-                emit_error_event(err.as_response_error(), response.status())
+                emit_error_event(err, response.status())
             }
         }
-        Err(error) => {
-            let response_error = error.as_response_error();
-            emit_error_event(response_error, response_error.status_code())
-        }
+        Err(error) => emit_error_event(error, error.as_response_error().status_code()),
     }
 }
 
 #[cfg(feature = "emit_event_on_error")]
-fn emit_error_event(
-    response_error: &dyn actix_web::ResponseError,
-    status_code: actix_web::http::StatusCode,
-) {
+fn emit_error_event(err: &Error, status_code: actix_web::http::StatusCode) {
+    use err_report::Report;
+
     let error_msg_prefix = "Error encountered while processing the incoming HTTP request";
+    let response_error = err.as_response_error();
+
     if status_code.is_client_error() {
-        tracing::warn!("{}: {:?}", error_msg_prefix, response_error);
+        tracing::warn!(error = %Report::new(err), "{error_msg_prefix}: {response_error:?}");
     } else {
-        tracing::error!("{}: {:?}", error_msg_prefix, response_error);
+        tracing::error!(error = %Report::new(err), "{error_msg_prefix}: {response_error:?}");
     }
 }

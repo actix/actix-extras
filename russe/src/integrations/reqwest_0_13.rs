@@ -133,7 +133,9 @@ impl ReqwestExt for Response {
 /// while let Some(event) = events.recv().await {
 ///     match event {
 ///         Ok(Event::Message(msg)) => {
-///             println!("{}", msg.data);
+///             if let Some(data) = msg.data {
+///                 println!("{data}");
+///             }
 ///
 ///             if let Some(id) = msg.id {
 ///                 manager.commit_id(id);

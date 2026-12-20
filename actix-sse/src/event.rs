@@ -7,9 +7,9 @@ use crate::{BoxError, Data};
 #[must_use]
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// A `data` message with optional ID, event name, and reconnection delay.
+    /// A message with optional data, ID, event name, and reconnection delay.
     ///
-    /// Data messages looks like this in the response stream.
+    /// Data messages look like this in the response stream.
     /// ```plain
     /// event: foo
     /// id: 42

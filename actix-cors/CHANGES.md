@@ -2,7 +2,16 @@
 
 ## Unreleased
 
+## 0.7.4
+
+- Deprecate `Cors::allow_private_network_access()` and the `draft-private-network-access` feature. Both will be removed in the next breaking release.
+
+## 0.7.3
+
+- Add `Cors::validate()` method to check CORS configuration before middleware initialization.
+- Add `CorsConfigError` type.
 - Use `std::future::{ready, Ready}` instead of `actix-utils` types.
+- Migrate to `tracing` for diagnostics.
 - Minimum supported Rust version (MSRV) is now 1.89.
 
 ## 0.7.2

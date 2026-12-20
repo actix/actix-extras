@@ -75,7 +75,7 @@ impl MessageStream {
             connection_closed: None,
             messages: VecDeque::new(),
             buf: BytesMut::new(),
-            codec: Codec::new(),
+            codec: Codec::new().max_size(1024 * 1024),
             closing: false,
         }
     }
@@ -90,7 +90,7 @@ impl MessageStream {
 
     /// Sets the maximum permitted size for received WebSocket frames, in bytes.
     ///
-    /// By default, up to 64KiB is allowed.
+    /// The default limit is 1 MiB.
     ///
     /// Any received frames larger than the permitted value will return
     /// `Err(ProtocolError::Overflow)` instead.
@@ -98,8 +98,8 @@ impl MessageStream {
     /// ```no_run
     /// # use actix_ws::MessageStream;
     /// # fn test(stream: MessageStream) {
-    /// // increase permitted frame size from 64KB to 1MB
-    /// let stream = stream.max_frame_size(1024 * 1024);
+    /// // Limit frames to 128 KiB.
+    /// let stream = stream.max_frame_size(128 * 1024);
     /// # }
     /// ```
     #[must_use]
@@ -111,9 +111,8 @@ impl MessageStream {
     /// Returns a stream wrapper that collects continuation frames into their equivalent aggregated
     /// forms, i.e., binary or text.
     ///
-    /// By default, continuations will be aggregated up to 1MiB in size (customizable with
-    /// [`AggregatedMessageStream::max_continuation_size()`]). The stream implementation returns an
-    /// error if this size is exceeded.
+    /// By default, the stream returns an error if a fragmented message exceeds 2 MiB. Use
+    /// [`AggregatedMessageStream::max_continuation_size()`] to change this limit.
     #[must_use]
     pub fn aggregate_continuations(self) -> AggregatedMessageStream {
         AggregatedMessageStream::new(self)

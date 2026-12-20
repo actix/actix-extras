@@ -26,7 +26,10 @@ pub struct ActixSettings {
     /// List of addresses for the server to bind to.
     pub hosts: Vec<Address>,
 
-    /// Marker of intended deployment environment.
+    /// The application's deployment environment (`actix.mode`).
+    ///
+    /// [`ApplySettings`](crate::ApplySettings) ignores this field. Both modes use the same
+    /// server defaults. See [`Mode`] for an example of how to select a log filter.
     pub mode: Mode,
 
     /// True if the `Compress` middleware should be enabled.

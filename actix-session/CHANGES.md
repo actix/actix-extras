@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.12.2
+
+- Add `storage::MemorySessionStore` behind the `memory-session` crate feature (disabled by default) for bounded, process-local sessions.
+- Add `RedisSessionStoreBuilder::session_keygen()` method to customize session key generation.
+- Return an error if the Redis key for a new session already exists during `Session::save()`.
+
+## 0.12.1
+
+- Purged sessions now expire the session cookie even when the session key is missing or invalid, which improves the experience after doing a key rotation.
+- Add `SessionMiddlewareBuilder::cookie_partitioned()` method to set the `Partitioned` attribute on session cookies.
+
 ## 0.12.0
 
 - Session state is now stored as JSON values rather than JSON strings, avoiding double serialization in storage backends. The stored session-state format is versioned and older sessions are automatically migrated when loaded.

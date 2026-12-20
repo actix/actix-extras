@@ -29,7 +29,7 @@ jobs:
           toolchain: nightly
 
       - name: Install cargo-codspeed
-        uses: taiki-e/install-action@v2.90.5
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-codspeed
 
@@ -67,7 +67,7 @@ jobs:
           cache: false
 
       - name: Install cargo-codspeed
-        uses: taiki-e/install-action@v2.90.5
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-codspeed
 
@@ -81,7 +81,7 @@ jobs:
         run: tar --zstd -xf benchmarks.tar.zst
 
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v5.6.3
+        uses: CodSpeedHQ/action@v5.8.0
         env:
           DIVAN_MIN_TIME: "1"
           DIVAN_MAX_TIME: "1"

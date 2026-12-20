@@ -5,7 +5,11 @@ hosts = [
     ["0.0.0.0", 9000]      # This should work for both development and deployment...
     #                      # ... but other entries are possible, as well.
 ]
-mode = "development"       # Either "development" or "production".
+
+# Set the deployment environment for your application to "development" or "production".
+# ApplySettings ignores this value. Both modes use the same server defaults.
+mode = "development"
+
 enable-compression = true  # Toggle compression middleware.
 enable-log = true          # Toggle logging middleware.
 

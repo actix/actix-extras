@@ -89,10 +89,8 @@ pub(crate) async fn run<S, E>(
             while let Some(event) = current.next().await {
                 failed |= event.is_err();
 
-                match &event {
-                    Ok(Event::Retry(retry)) => delay = *retry,
-                    Ok(Event::Message(msg)) => delay = msg.retry.unwrap_or(delay),
-                    _ => {}
+                if let Ok(Event::Message(msg)) = &event {
+                    delay = msg.retry.unwrap_or(delay);
                 }
 
                 if tx.send(event).is_err() {

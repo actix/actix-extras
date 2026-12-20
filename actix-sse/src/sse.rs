@@ -129,10 +129,7 @@ where
         if let Some(retry) = this.retry_interval.take() {
             cx.waker().wake_by_ref();
             return Poll::Ready(Some(
-                russe::Event::Retry(retry)
-                    .into_bytestring()
-                    .map(ByteString::into_bytes)
-                    .map_err(Into::into),
+                Event::from(crate::Data::none().retry(retry)).into_bytes(),
             ));
         }
 
@@ -201,6 +198,18 @@ mod tests {
         assert_eq!(
             body::to_bytes(sse).await.unwrap(),
             ": foo\n\ndata: \ndata: \n\nid: 42\nevent: bar\ndata: foo\n\n",
+        );
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn distinguishes_missing_and_empty_data() {
+        let metadata = Data::none().id("123").retry(Duration::from_millis(500));
+        let events = stream::iter([metadata.into(), Data::new("").into()]);
+        let sse = Sse::from_infallible_stream(events);
+
+        assert_eq!(
+            body::to_bytes(sse).await.unwrap(),
+            "id: 123\nretry: 500\n\ndata: \n\n"
         );
     }
 
@@ -321,7 +330,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "local")]
-    async fn normalizes_line_endings() {
+    async fn preserves_line_endings() {
         let events = stream::iter([
             Event::Data(Data::new("first\r\nsecond\rthird\n")),
             Event::Comment("first\r\nsecond\rthird\n".into()),
@@ -330,7 +339,7 @@ mod tests {
 
         assert_eq!(
             body::to_bytes(sse).await.unwrap(),
-            "data: first\ndata: second\ndata: third\ndata: \n\n: first\n: second\n: third\n: \n\n",
+            "data: first\r\ndata: second\rdata: third\ndata: \n\n: first\r\n: second\r: third\n: \n\n",
         );
     }
 

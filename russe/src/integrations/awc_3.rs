@@ -132,7 +132,9 @@ where
 /// while let Some(event) = events.recv().await {
 ///     match event {
 ///         Ok(Event::Message(msg)) => {
-///             println!("{}", msg.data);
+///             if let Some(data) = msg.data {
+///                 println!("{data}");
+///             }
 ///
 ///             if let Some(id) = msg.id {
 ///                 manager.commit_id(id);
@@ -346,7 +348,13 @@ mod tests {
         let (task, mut events) = manager.send().await.unwrap();
         task.timeout(Duration::from_secs(5)).await.unwrap().unwrap();
 
-        assert!(matches!(events.recv().await, Some(Ok(Event::Retry(_)))));
+        assert_eq!(
+            events.recv().await.unwrap().unwrap(),
+            Event::Message(Message {
+                retry: Some(Duration::from_millis(1)),
+                ..Message::default()
+            })
+        );
         assert!(matches!(events.recv().await, Some(Ok(Event::Message(_)))));
         assert!(events.recv().await.is_none());
 
@@ -374,7 +382,7 @@ mod tests {
             events,
             vec![
                 Event::Message(Message {
-                    data: "hello".into(),
+                    data: Some("hello".into()),
                     event: Some("update".into()),
                     retry: None,
                     id: Some("42".into()),
@@ -398,7 +406,7 @@ mod tests {
         assert_eq!(
             events,
             vec![Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 retry: None,
                 id: None,
@@ -430,7 +438,7 @@ mod tests {
         assert_eq!(
             event,
             Some(Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: None,
                 retry: None,
                 id: None,
@@ -506,7 +514,7 @@ mod tests {
             events,
             vec![
                 Event::Message(Message {
-                    data: "hello".into(),
+                    data: Some("hello".into()),
                     event: Some("update".into()),
                     retry: None,
                     id: Some("42".into()),

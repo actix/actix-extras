@@ -2,6 +2,7 @@ use std::io;
 
 use actix_web::{middleware::Logger, web, App, HttpRequest, HttpServer, Responder};
 use actix_ws::codec::{CodecMessage, CodecStreamError, JsonCodec};
+use err_report::Report;
 use serde::{Deserialize, Serialize};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::EnvFilter;
@@ -40,11 +41,11 @@ async fn ws(req: HttpRequest, body: web::Payload) -> actix_web::Result<impl Resp
 
                 Err(CodecStreamError::Codec(err)) => {
                     // invalid JSON payload or schema mismatch
-                    tracing::warn!("invalid JSON payload: {err}");
+                    tracing::warn!(error = %Report::new(&err), "invalid JSON payload: {err}");
                 }
 
                 Err(CodecStreamError::Protocol(err)) => {
-                    tracing::warn!("websocket protocol error: {err}");
+                    tracing::warn!(error = %Report::new(&err), "websocket protocol error: {err}");
                     return;
                 }
             }

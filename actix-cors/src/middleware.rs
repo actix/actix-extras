@@ -9,8 +9,8 @@ use actix_web::{
     },
     Error, HttpResponse, Result,
 };
+use err_report::Report;
 use futures_util::future::{FutureExt as _, LocalBoxFuture};
-use log::debug;
 
 use crate::{
     builder::intersperse_header_values,
@@ -135,7 +135,7 @@ impl<S> CorsMiddleware<S> {
         }
 
         if let Some(ref expose) = inner.expose_headers_baked {
-            log::trace!("exposing selected headers: {:?}", expose);
+            tracing::trace!("Exposing selected headers: {expose:?}");
 
             headers.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, expose.clone());
         } else if matches!(inner.expose_headers, AllOrSome::All) {
@@ -150,10 +150,7 @@ impl<S> CorsMiddleware<S> {
                 // create comma separated string of header names
                 let expose_headers_value = intersperse_header_values(&expose_all_response_headers);
 
-                log::trace!(
-                    "exposing all headers from response: {:?}",
-                    expose_headers_value
-                );
+                tracing::trace!("Exposing all headers from response: {expose_headers_value:?}");
 
                 // add header names to expose response header
                 headers.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, expose_headers_value);
@@ -210,7 +207,11 @@ where
             (None, _) | (_, Ok(false)) => None,
             (_, Ok(true)) => inner.access_control_allow_origin(req.head()),
             (_, Err(err)) => {
-                debug!("origin validation failed; inner service is not called");
+                tracing::debug!(
+                    error = %Report::new(&err),
+                    "Origin validation failed; inner service is not called"
+                );
+
                 let mut res = req.error_response(err);
 
                 if inner.vary_header {

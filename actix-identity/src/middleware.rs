@@ -10,6 +10,7 @@ use actix_web::{
     dev::{Service, ServiceRequest, ServiceResponse, Transform},
     Error, HttpMessage as _, Result,
 };
+use err_report::Report;
 use futures_core::future::LocalBoxFuture;
 
 use crate::{
@@ -142,6 +143,7 @@ fn enforce_policies(req: &ServiceRequest, configuration: &Configuration) {
         Ok(identity) => identity,
         Err(err) => {
             tracing::debug!(
+                error = %Report::new(&err),
                 error.display = %err,
                 error.debug = ?err,
                 "Failed to extract an `Identity` from the incoming request."
@@ -169,6 +171,7 @@ fn enforce_policies(req: &ServiceRequest, configuration: &Configuration) {
             return;
         } else if let Err(err) = identity.set_last_visited_at() {
             tracing::warn!(
+                error = %Report::new(&err),
                 error.display = %err,
                 error.debug = ?err,
                 "Failed to set the last visited timestamp on `Identity` for an incoming request."
@@ -191,6 +194,7 @@ fn enforce_login_deadline(
         }
         Err(err) => {
             tracing::info!(
+                error = %Report::new(&err),
                 error.display = %err,
                 error.debug = ?err,
                 "Login deadline is enabled but we failed to extract the login timestamp from the \
@@ -230,6 +234,7 @@ fn enforce_visit_deadline(
         }
         Err(err) => {
             tracing::info!(
+                error = %Report::new(&err),
                 error.display = %err,
                 error.debug = ?err,
                 "Last visit deadline is enabled but we failed to extract the last visit timestamp \

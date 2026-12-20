@@ -244,6 +244,8 @@ where
 }
 
 /// Extension trait for applying parsed settings to the server object.
+///
+/// The [`HttpServer`] implementations ignore [`actix.mode`](ActixSettings::mode).
 pub trait ApplySettings<S>: Sized {
     /// Applies some settings object value to `self`.
     ///

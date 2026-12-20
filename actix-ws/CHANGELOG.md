@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- Raise the default frame size limit to 1 MiB.
+- Raise the default aggregated message size limit to 2 MiB.
+- Yield `ProtocolError::Overflow` when a fragmented message exceeds the aggregate size limit.
+- Preserve `std::str::Utf8Error` inside `ProtocolError::Io` for fragmented text messages.
+
 ## 0.4.1
 
 - Add `WebSocket` extractor.

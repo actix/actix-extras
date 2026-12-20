@@ -1,5 +1,5 @@
 use std::{
-    fmt,
+    fmt::{self, Write as _},
     future::{ready, Future, Ready},
     pin::Pin,
     rc::Rc,
@@ -9,10 +9,11 @@ use actix_web::{
     body::MessageBody,
     cookie::{Cookie, CookieJar, Key},
     dev::{forward_ready, ResponseHead, Service, ServiceRequest, ServiceResponse, Transform},
-    http::header::{HeaderValue, SET_COOKIE},
+    http::header::{HeaderValue, InvalidHeaderValue, SET_COOKIE},
     HttpResponse,
 };
 use anyhow::Context;
+use err_report::Report;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -28,12 +29,12 @@ use crate::{
 ///
 /// [`SessionMiddleware`] takes care of a few jobs:
 ///
-/// - Instructs the session storage backend to create/update/delete/retrieve the state attached to
-///   a session according to its status and the operations that have been performed against it;
+/// - Instructs the session storage backend to create/update/delete/retrieve the state attached to a
+///   session according to its status and the operations that have been performed against it;
 /// - Set/remove a cookie, on the client side, to enable a user to be consistently associated with
 ///   the same session across multiple HTTP requests.
 ///
-/// Use [`SessionMiddleware::new`] to initialize the session framework using the default parameters.
+/// Use [`SessionMiddleware::new()`] to initialize session management with the default settings.
 /// To create a new instance of [`SessionMiddleware`] you need to provide:
 ///
 /// - an instance of the session storage backend you wish to use (i.e. an implementation of
@@ -81,7 +82,7 @@ use crate::{
 /// }
 /// ```
 ///
-/// If you want to customize use [`builder`](Self::builder) instead of [`new`](Self::new):
+/// If you want to customize use [`builder()`](Self::builder) instead of [`new()`](Self::new):
 ///
 /// ```no_run
 /// use actix_web::{App, cookie::{Key, time}, Error, HttpResponse, HttpServer, web};
@@ -123,8 +124,7 @@ pub struct SessionMiddleware<Store: SessionStore> {
 }
 
 impl<Store: SessionStore> SessionMiddleware<Store> {
-    /// Use [`SessionMiddleware::new`] to initialize the session framework using the default
-    /// parameters.
+    /// Use [`SessionMiddleware::new()`] to initialize session management with the default settings.
     ///
     /// To create a new instance of [`SessionMiddleware`] you need to provide:
     /// - an instance of the session storage backend you wish to use (i.e. an implementation of
@@ -174,8 +174,8 @@ where
     }
 }
 
-/// Short-hand to create an `actix_web::Error` instance that will result in an `Internal Server
-/// Error` response while preserving the error root cause (e.g. in logs).
+/// Short-hand to create an `actix_web::Error` instance that will result in an
+/// `Internal Server Error` response while preserving the error root cause (e.g. in logs).
 fn e500<E: fmt::Debug + fmt::Display + 'static>(err: E) -> actix_web::Error {
     // We do not use `actix_web::error::ErrorInternalServerError` because we do not want to
     // leak internal implementation details to the caller.
@@ -226,8 +226,17 @@ where
             let mut res = service.call(req).await?;
             let (status, session_state) = Session::get_changes(&mut res);
 
-            match session_key {
-                None => {
+            match (session_key, status) {
+                (session_key, SessionStatus::Purged) => {
+                    if let Some(session_key) = session_key {
+                        storage_backend.delete(&session_key).await.map_err(e500)?;
+                    }
+
+                    delete_session_cookie(res.response_mut().head_mut(), &configuration.cookie)
+                        .map_err(e500)?;
+                }
+
+                (None, _) => {
                     // we do not create an entry in the session store if there is no state attached
                     // to a fresh session
                     if !session_state.is_empty() {
@@ -245,18 +254,47 @@ where
                     }
                 }
 
-                Some(session_key) => {
-                    match status {
-                        SessionStatus::Changed => {
-                            let session_key = storage_backend
-                                .update(
-                                    session_key,
-                                    session_state,
-                                    &configuration.session.state_ttl,
-                                )
-                                .await
-                                .map_err(e500)?;
+                (Some(session_key), SessionStatus::Changed) => {
+                    let session_key = storage_backend
+                        .update(session_key, session_state, &configuration.session.state_ttl)
+                        .await
+                        .map_err(e500)?;
 
+                    set_session_cookie(
+                        res.response_mut().head_mut(),
+                        session_key,
+                        &configuration.cookie,
+                    )
+                    .map_err(e500)?;
+                }
+
+                (Some(session_key), SessionStatus::Renewed) => {
+                    storage_backend.delete(&session_key).await.map_err(e500)?;
+
+                    let session_key = storage_backend
+                        .save(session_state, &configuration.session.state_ttl)
+                        .await
+                        .map_err(e500)?;
+
+                    set_session_cookie(
+                        res.response_mut().head_mut(),
+                        session_key,
+                        &configuration.cookie,
+                    )
+                    .map_err(e500)?;
+                }
+
+                (Some(session_key), SessionStatus::Unchanged) => {
+                    if matches!(
+                        configuration.ttl_extension_policy,
+                        TtlExtensionPolicy::OnEveryRequest
+                    ) {
+                        storage_backend
+                            .update_ttl(&session_key, &configuration.session.state_ttl)
+                            .await
+                            .map_err(e500)?;
+
+                        if configuration.cookie.max_age.is_some() {
                             set_session_cookie(
                                 res.response_mut().head_mut(),
                                 session_key,
@@ -264,54 +302,7 @@ where
                             )
                             .map_err(e500)?;
                         }
-
-                        SessionStatus::Purged => {
-                            storage_backend.delete(&session_key).await.map_err(e500)?;
-
-                            delete_session_cookie(
-                                res.response_mut().head_mut(),
-                                &configuration.cookie,
-                            )
-                            .map_err(e500)?;
-                        }
-
-                        SessionStatus::Renewed => {
-                            storage_backend.delete(&session_key).await.map_err(e500)?;
-
-                            let session_key = storage_backend
-                                .save(session_state, &configuration.session.state_ttl)
-                                .await
-                                .map_err(e500)?;
-
-                            set_session_cookie(
-                                res.response_mut().head_mut(),
-                                session_key,
-                                &configuration.cookie,
-                            )
-                            .map_err(e500)?;
-                        }
-
-                        SessionStatus::Unchanged => {
-                            if matches!(
-                                configuration.ttl_extension_policy,
-                                TtlExtensionPolicy::OnEveryRequest
-                            ) {
-                                storage_backend
-                                    .update_ttl(&session_key, &configuration.session.state_ttl)
-                                    .await
-                                    .map_err(e500)?;
-
-                                if configuration.cookie.max_age.is_some() {
-                                    set_session_cookie(
-                                        res.response_mut().head_mut(),
-                                        session_key,
-                                        &configuration.cookie,
-                                    )
-                                    .map_err(e500)?;
-                                }
-                            }
-                        }
-                    };
+                    }
                 }
             }
 
@@ -320,8 +311,8 @@ where
     }
 }
 
-/// Examines the session cookie attached to the incoming request, if there is one, and tries
-/// to extract the session key.
+/// Examines the session cookie attached to the incoming request, if there is one, and tries to
+/// extract the session key.
 ///
 /// It returns `None` if there is no session cookie or if the session cookie is considered invalid
 /// (e.g., when failing a signature check).
@@ -350,6 +341,7 @@ fn extract_session_key(req: &ServiceRequest, config: &CookieConfiguration) -> Op
         Ok(session_key) => Some(session_key),
         Err(err) => {
             tracing::warn!(
+                error = %Report::new(&err),
                 error.message = %err,
                 error.cause_chain = ?err,
                 "Invalid session key, ignoring."
@@ -388,6 +380,7 @@ async fn load_session_state<Store: SessionStore>(
             Err(err) => match err {
                 LoadError::Deserialization(err) => {
                     tracing::warn!(
+                        error = %Report::new(&*err),
                         error.message = %err,
                         error.cause_chain = ?err,
                         "Invalid session state, creating a new empty session."
@@ -412,7 +405,7 @@ fn set_session_cookie(
     let value: String = session_key.into();
     let mut cookie = Cookie::new(config.name.clone(), value);
 
-    cookie.set_secure(config.secure);
+    cookie.set_secure(config.secure || config.partitioned);
     cookie.set_http_only(config.http_only);
     cookie.set_same_site(config.same_site);
     cookie.set_path(config.path.clone());
@@ -433,7 +426,7 @@ fn set_session_cookie(
 
     // set cookie
     let cookie = jar.delta().next().unwrap();
-    let val = HeaderValue::from_str(&cookie.encoded().to_string())
+    let val = cookie_header_value(cookie.encoded(), cookie.value().len(), config)
         .context("Failed to attach a session cookie to the outgoing response")?;
 
     response.headers_mut().append(SET_COOKIE, val);
@@ -447,7 +440,7 @@ fn delete_session_cookie(
 ) -> Result<(), anyhow::Error> {
     let removal_cookie = Cookie::build(config.name.clone(), "")
         .path(config.path.clone())
-        .secure(config.secure)
+        .secure(config.secure || config.partitioned)
         .http_only(config.http_only)
         .same_site(config.same_site);
 
@@ -460,9 +453,37 @@ fn delete_session_cookie(
 
     removal_cookie.make_removal();
 
-    let val = HeaderValue::from_str(&removal_cookie.to_string())
+    let val = cookie_header_value(&removal_cookie, 0, config)
         .context("Failed to attach a session removal cookie to the outgoing response")?;
     response.headers_mut().append(SET_COOKIE, val);
 
     Ok(())
+}
+
+/// Bytes reserved for cookie attributes. The path and domain lengths are added separately.
+const COOKIE_ATTRIBUTES_LEN: usize = 128;
+
+/// Builds the `Set-Cookie` header value for both session creation and removal.
+fn cookie_header_value(
+    cookie: impl fmt::Display,
+    value_len: usize,
+    config: &CookieConfiguration,
+) -> Result<HeaderValue, InvalidHeaderValue> {
+    // Allow for expansion when percent-encoding the cookie value.
+    let capacity = config.name.len()
+        + value_len
+        + value_len / 16
+        + config.path.len()
+        + config.domain.as_ref().map_or(0, String::len)
+        + COOKIE_ATTRIBUTES_LEN;
+
+    let mut header = String::with_capacity(capacity);
+    write!(header, "{cookie}").expect("a Display implementation returned an error unexpectedly");
+
+    // Append `Partitioned` here because `cookie` 0.16 cannot serialize it.
+    if config.partitioned {
+        header.push_str("; Partitioned");
+    }
+
+    HeaderValue::try_from(header)
 }

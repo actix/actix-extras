@@ -5,9 +5,9 @@
 <!-- prettier-ignore-start -->
 
 [![crates.io](https://img.shields.io/crates/v/actix-session?label=latest)](https://crates.io/crates/actix-session)
-[![Documentation](https://docs.rs/actix-session/badge.svg?version=0.11.1)](https://docs.rs/actix-session/0.11.1)
+[![Documentation](https://docs.rs/actix-session/badge.svg?version=0.12.2)](https://docs.rs/actix-session/0.12.2)
 ![Apache 2.0 or MIT licensed](https://img.shields.io/crates/l/actix-session)
-[![Dependency Status](https://deps.rs/crate/actix-session/0.11.1/status.svg)](https://deps.rs/crate/actix-session/0.11.1)
+[![Dependency Status](https://deps.rs/crate/actix-session/0.12.2/status.svg)](https://deps.rs/crate/actix-session/0.12.2)
 
 <!-- prettier-ignore-end -->
 
@@ -25,7 +25,7 @@ We refer to the cookie used for sessions as a **session cookie**. Its content is
 
 `actix-session` provides an easy-to-use framework to manage sessions in applications built on top of Actix Web. [`SessionMiddleware`] is the middleware underpinning the functionality provided by `actix-session`; it takes care of all the session cookie handling and instructs the **storage backend** to create/delete/update the session state based on the operations performed against the active [`Session`].
 
-`actix-session` provides some built-in storage backends: ([`CookieSessionStore`], [`RedisSessionStore`]) - you can create a custom storage backend by implementing the [`SessionStore`] trait.
+`actix-session` can store session state in a cookie, in memory, or in Redis. You can also implement the [`SessionStore`] trait to use a custom storage backend.
 
 Further reading on sessions:
 
@@ -44,7 +44,7 @@ use actix_web::cookie::Key;
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // When using `Key::generate()` it is important to initialize outside of the
-    // `HttpServer::new` closure. When deployed the secret key should be read from a
+    // `HttpServer::new()` closure. When deployed the secret key should be read from a
     // configuration file or environment variables.
     let secret_key = Key::generate();
 
@@ -98,6 +98,14 @@ By default, `actix-session` does not provide any storage backend to retrieve and
   cargo add actix-session --features=cookie-session
   ```
 
+- an in-memory backend, [`MemorySessionStore`], using the `memory-session` feature flag.
+
+  ```console
+  cargo add actix-session --features=memory-session
+  ```
+
+  Create the store once outside `HttpServer::new()` and clone it for each worker. Sessions belong to one process and are lost on restart. The store removes expired sessions on each operation. At capacity (10,000 sessions by default), it evicts the session that expires first to make room for a new session.
+
 - a Redis-based backend via the [`redis`] crate, [`RedisSessionStore`], using the `redis-session` feature flag.
 
   ```console
@@ -119,8 +127,10 @@ By default, `actix-session` does not provide any storage backend to retrieve and
 You can implement your own session storage backend using the [`SessionStore`] trait.
 
 [`SessionStore`]: storage::SessionStore
-[`CookieSessionStore`]: storage::CookieSessionStore
-[`RedisSessionStore`]: storage::RedisSessionStore
+[`CookieSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.CookieSessionStore.html
+[`MemorySessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.MemorySessionStore.html
+[`RedisSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.RedisSessionStore.html
+[`redis`]: https://docs.rs/redis
 
 <!-- cargo-rdme end -->
 

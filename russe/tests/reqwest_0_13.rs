@@ -56,7 +56,7 @@ async fn response_stream_decodes_sse_events() {
         events,
         vec![
             Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: Some("update".into()),
                 retry: None,
                 id: Some("42".into()),
@@ -94,7 +94,7 @@ async fn manager_delivers_sse_events() {
         events,
         vec![
             Event::Message(Message {
-                data: "hello".into(),
+                data: Some("hello".into()),
                 event: Some("update".into()),
                 retry: None,
                 id: Some("42".into()),

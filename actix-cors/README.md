@@ -3,11 +3,11 @@
 <!-- prettier-ignore-start -->
 
 [![crates.io](https://img.shields.io/crates/v/actix-cors?label=latest)](https://crates.io/crates/actix-cors)
-[![Documentation](https://docs.rs/actix-cors/badge.svg?version=0.7.2)](https://docs.rs/actix-cors/0.7.2)
+[![Documentation](https://docs.rs/actix-cors/badge.svg?version=0.7.4)](https://docs.rs/actix-cors/0.7.4)
 ![Version](https://img.shields.io/badge/rustc-1.89+-ab6000.svg)
 ![MIT or Apache 2.0 licensed](https://img.shields.io/crates/l/actix-cors.svg)
 <br />
-[![Dependency Status](https://deps.rs/crate/actix-cors/0.7.2/status.svg)](https://deps.rs/crate/actix-cors/0.7.2)
+[![Dependency Status](https://deps.rs/crate/actix-cors/0.7.4/status.svg)](https://deps.rs/crate/actix-cors/0.7.4)
 [![Download](https://img.shields.io/crates/d/actix-cors.svg)](https://crates.io/crates/actix-cors)
 [![Chat on Discord](https://img.shields.io/discord/771444961383153695?label=chat&logo=discord)](https://discord.gg/NWpN5mmg3x)
 
@@ -23,7 +23,7 @@ This CORS middleware automatically handles `OPTIONS` preflight requests.
 
 ## Crate Features
 
-- `draft-private-network-access`: ⚠️ Unstable. Adds opt-in support for the [Private Network Access] spec extensions. This feature is unstable since it will follow breaking changes in the draft spec until it is finalized.
+- `draft-private-network-access` (deprecated) supports legacy [Private Network Access] preflights. Its successor, [Local Network Access], uses browser permissions and requires no additional CORS headers. This feature will be removed in the next breaking release.
 
 ## Example
 
@@ -64,6 +64,7 @@ async fn main() -> std::io::Result<()> {
 Additional guidance and examples are available in <https://actix.rs/docs/cors>.
 
 [Private Network Access]: https://wicg.github.io/private-network-access
+[Local Network Access]: https://wicg.github.io/local-network-access/
 
 <!-- cargo-rdme end -->
 

@@ -27,16 +27,16 @@ async fn main() -> eyre::Result<()> {
     while let Some(event) = events.recv().await {
         match event {
             Ok(Event::Message(msg)) => {
-                println!("{}", msg.data);
+                if let Some(data) = msg.data {
+                    println!("{data}");
+                }
 
                 if let Some(id) = msg.id {
                     manager.commit_id(id);
                 }
             }
 
-            Ok(_) => {
-                // ignore comments & retry frames
-            }
+            Ok(Event::Comment(_)) => {}
 
             Err(err) => eprintln!("{}", err_report::Report::new(err)),
         }

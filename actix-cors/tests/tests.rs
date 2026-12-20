@@ -526,7 +526,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         resp.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -535,7 +535,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         resp.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
@@ -552,7 +552,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         resp.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -561,7 +561,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         resp.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
@@ -591,7 +591,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         res.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -600,7 +600,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         res.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
@@ -614,7 +614,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         resp.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -623,7 +623,7 @@ async fn vary_header_on_all_handled_responses() {
     assert_eq!(
         resp.headers()
             .get(header::VARY)
-            .expect("response should have Vary header")
+            .expect("Response should have Vary header")
             .to_str()
             .unwrap(),
         "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
@@ -688,6 +688,7 @@ async fn expose_all_request_header_values() {
 #[cfg(feature = "draft-private-network-access")]
 #[tokio::test(flavor = "local")]
 async fn private_network_access() {
+    #[expect(deprecated)]
     let cors = Cors::permissive()
         .allowed_origin("https://public.site")
         .allow_private_network_access()

@@ -6,7 +6,7 @@
 //! # use indoc::indoc;
 //! # use russe::{Event, Message};
 //! let event = Event::Message(Message {
-//!     data: "Hello World!\nHow are you, today?".into(),
+//!     data: Some("Hello World!\nHow are you, today?".into()),
 //!     event: Some("chat".into()),
 //!     retry: None,
 //!     id: None,
@@ -44,7 +44,7 @@
 //! };
 //!
 //! assert_eq!(msg.event.unwrap(), "chat");
-//! assert_eq!(msg.data, "Hello World!\nHow are you, today?");
+//! assert_eq!(msg.data.as_deref(), Some("Hello World!\nHow are you, today?"));
 //! # Ok::<_, russe::DecodeError>(())
 //! ```
 //!

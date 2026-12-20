@@ -13,7 +13,7 @@ static ALLOC: AllocProfiler = AllocProfiler::system();
 
 fn data_message(data: impl Into<ByteString>) -> Message {
     Message {
-        data: data.into(),
+        data: Some(data.into()),
         event: None,
         retry: None,
         id: None,
@@ -39,13 +39,13 @@ fn encode_into_bytestring_message(b: Bencher<'_, '_>, size: usize) {
 fn encode_into_bytestring_multiline_message(b: Bencher<'_, '_>) {
     let expected = format!(
         "id: 42\nevent: update\nretry: 1500\n{}\n",
-        "data: café\ndata: 世界\ndata: \ndata: next\n".repeat(64) + "data: \n",
+        "data: café\r\ndata: 世界\ndata: \ndata: next\r".repeat(64) + "data: \n",
     );
 
     bench_event(
         b,
         Event::Message(Message {
-            data: "café\r\n世界\n\nnext\r".repeat(64).into(),
+            data: Some("café\r\n世界\n\nnext\r".repeat(64).into()),
             event: Some("update".into()),
             retry: Some(Duration::from_millis(1500)),
             id: Some("42".into()),
@@ -58,7 +58,7 @@ fn encode_into_bytestring_multiline_message(b: Bencher<'_, '_>) {
 fn encode_codec_message_fields_reused_buffer(b: Bencher<'_, '_>, size: usize) {
     let field = ByteString::from("x".repeat(size));
     let event = Event::Message(Message {
-        data: "payload".into(),
+        data: Some("payload".into()),
         event: Some(field.clone()),
         retry: None,
         id: Some(field),
@@ -92,7 +92,12 @@ fn encode_into_bytestring_comment(b: Bencher<'_, '_>) {
 fn encode_into_bytestring_retry(b: Bencher<'_, '_>) {
     bench_event(
         b,
-        Event::Retry(Duration::from_millis(1500)),
+        Event::Message(Message {
+            retry: Some(Duration::from_millis(1500)),
+            data: None,
+            id: None,
+            event: None,
+        }),
         "retry: 1500\n\n",
     );
 }
@@ -148,10 +153,19 @@ fn encode_codec_message_reused_buffer(b: Bencher<'_, '_>, size: usize) {
     });
 }
 
-#[divan::bench(args = [64, 4096], sample_size = 16)]
-fn encode_codec_multiline_message_reused_buffer(b: Bencher<'_, '_>, lines: usize) {
-    let data = "0123456789abcde\n".repeat(lines);
-    let expected = "data: 0123456789abcde\n".repeat(lines) + "data: \n\n";
+#[divan::bench(
+    args = [(64, "lf"), (64, "cr"), (64, "crlf"), (4096, "lf"), (4096, "cr"), (4096, "crlf")],
+    sample_size = 16,
+)]
+fn encode_codec_multiline_message_reused_buffer(b: Bencher<'_, '_>, (lines, kind): (usize, &str)) {
+    let ending = match kind {
+        "lf" => "\n",
+        "cr" => "\r",
+        "crlf" => "\r\n",
+        _ => unreachable!(),
+    };
+    let data = format!("0123456789abcde{ending}").repeat(lines);
+    let expected = format!("data: 0123456789abcde{ending}").repeat(lines) + "data: \n\n";
     let event = Event::Message(data_message(data));
     let mut output = BytesMut::with_capacity(expected.len());
     let mut encoder = Encoder::default();
@@ -170,7 +184,12 @@ fn encode_codec_multiline_message_reused_buffer(b: Bencher<'_, '_>, lines: usize
 
 #[divan::bench(args = [0, 1500, u64::MAX], sample_size = 64)]
 fn encode_codec_retry_reused_buffer(b: Bencher<'_, '_>, millis: u64) {
-    let event = Event::Retry(Duration::from_millis(millis));
+    let event = Event::Message(Message {
+        retry: Some(Duration::from_millis(millis)),
+        data: None,
+        id: None,
+        event: None,
+    });
     let expected = format!("retry: {millis}\n\n");
     let mut output = BytesMut::with_capacity(expected.len());
     let mut encoder = Encoder::default();
@@ -191,4 +210,18 @@ fn encode_codec_retry_reused_buffer(b: Bencher<'_, '_>, millis: u64) {
 
 fn main() {
     divan::main();
+}
+
+#[divan::bench(sample_size = 32)]
+fn encode_metadata(b: Bencher<'_, '_>) {
+    bench_event(
+        b,
+        Event::Message(Message {
+            id: Some("123".into()),
+            retry: Some(Duration::from_millis(500)),
+            event: None,
+            data: None,
+        }),
+        "id: 123\nretry: 500\n\n",
+    );
 }

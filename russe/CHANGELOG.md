@@ -2,9 +2,19 @@
 
 ## Unreleased
 
-- Replace `Error` and `Result` with `EncodeError`, `DecodeError`, and a `ManagerError` in each async client module.
+## 0.5.0
+
+- The `Message::data` field is now an `Option<ByteString>`.
+- Remove `Event::Retry` enum variant.
+- Preserve CR and CRLF line endings when encoding message data and comments.
+
+## 0.4.0
+
+- Split `Error` into `EncodeError`, `DecodeError`, and a `ManagerError` for each client module.
 - Add `Reconnect` enum.
 - Add `Manager::reconnect()` methods.
+- Remove top-level `Result` type alias.
+- Improve encoding performance by ~2x in many common cases.
 
 ## 0.3.6
 

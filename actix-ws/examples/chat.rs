@@ -9,6 +9,7 @@ use actix_web::{
 };
 use actix_ws::{AggregatedMessage, Session};
 use bytestring::ByteString;
+use err_report::Report;
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use tokio::sync::Mutex;
 use tracing::level_filters::LevelFilter;
@@ -48,7 +49,7 @@ impl Chat {
             unordered.push(async move {
                 let res = session.text(msg).await;
                 res.map(|_| session)
-                    .map_err(|_| tracing::debug!("Dropping session"))
+                    .map_err(|err| tracing::debug!(error = %Report::new(&err), "Dropping session"))
             });
         }
 
@@ -67,7 +68,7 @@ async fn ws(
 ) -> Result<HttpResponse, actix_web::Error> {
     let (response, mut session, stream) = actix_ws::handle(&req, body)?;
 
-    // increase the maximum allowed frame size to 128KiB and aggregate continuation frames
+    // limit frames to 128 KiB and aggregate continuation frames
     let mut stream = stream.max_frame_size(128 * 1024).aggregate_continuations();
 
     chat.insert(session.clone()).await;

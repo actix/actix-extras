@@ -1,41 +1,41 @@
-A-cors:
+C-cors:
   - changed-files:
       - any-glob-to-any-file: actix-cors/**
 
-A-identity:
+C-identity:
   - changed-files:
       - any-glob-to-any-file: actix-identity/**
 
-A-limitation:
+C-limitation:
   - changed-files:
       - any-glob-to-any-file: actix-limitation/**
 
-A-protobuf:
+C-protobuf:
   - changed-files:
       - any-glob-to-any-file: actix-protobuf/**
 
-A-session:
+C-session:
   - changed-files:
       - any-glob-to-any-file: actix-session/**
 
-A-settings:
+C-settings:
   - changed-files:
       - any-glob-to-any-file: actix-settings/**
 
-A-sse:
+C-sse:
   - changed-files:
       - any-glob-to-any-file:
           - actix-sse/**
           - russe/**
 
-A-httpauth:
+C-httpauth:
   - changed-files:
       - any-glob-to-any-file: actix-web-httpauth/**
 
-A-ws:
+C-ws:
   - changed-files:
       - any-glob-to-any-file: actix-ws/**
 
-A-tracing:
+C-tracing:
   - changed-files:
       - any-glob-to-any-file: tracing-actix-web/**

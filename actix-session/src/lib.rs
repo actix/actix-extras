@@ -26,17 +26,16 @@
 //! **storage backend** to create/delete/update the session state based on the operations performed
 //! against the active [`Session`].
 //!
-//! `actix-session` provides some built-in storage backends: ([`CookieSessionStore`],
-//! [`RedisSessionStore`]) - you can create a custom storage backend by implementing the
-//! [`SessionStore`] trait.
+//! `actix-session` can store session state in a cookie, in memory, or in Redis. You can also
+//! implement the [`SessionStore`] trait to use a custom storage backend.
 //!
 //! Further reading on sessions:
 //! - [RFC 6265](https://www.rfc-editor.org/info/rfc6265);
 //! - [OWASP's session management cheat-sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 //!
 //! # Getting started
-//! To start using sessions in your Actix Web application you must register [`SessionMiddleware`]
-//! as a middleware on your `App`:
+//! To start using sessions in your Actix Web application you must register [`SessionMiddleware`] as
+//! a middleware on your `App`:
 //!
 //! ```no_run
 //! use actix_web::{web, App, HttpServer, HttpResponse, Error};
@@ -46,7 +45,7 @@
 //! #[actix_web::main]
 //! async fn main() -> std::io::Result<()> {
 //!     // When using `Key::generate()` it is important to initialize outside of the
-//!     // `HttpServer::new` closure. When deployed the secret key should be read from a
+//!     // `HttpServer::new()` closure. When deployed the secret key should be read from a
 //!     // configuration file or environment variables.
 //!     let secret_key = Key::generate();
 //!
@@ -103,6 +102,17 @@
 //!   cargo add actix-session --features=cookie-session
 //!   ```
 //!
+//! - an in-memory backend, [`MemorySessionStore`], using the `memory-session` feature flag.
+//!
+//!   ```console
+//!   cargo add actix-session --features=memory-session
+//!   ```
+//!
+//!   Create the store once outside `HttpServer::new()` and clone it for each worker. Sessions
+//!   belong to one process and are lost on restart. The store removes expired sessions on each
+//!   operation. At capacity (10,000 sessions by default), it evicts the session that expires
+//!   first to make room for a new session.
+//!
 //! - a Redis-based backend via the [`redis`] crate, [`RedisSessionStore`], using the
 //!   `redis-session` feature flag.
 //!
@@ -126,8 +136,10 @@
 //! You can implement your own session storage backend using the [`SessionStore`] trait.
 //!
 //! [`SessionStore`]: storage::SessionStore
-//! [`CookieSessionStore`]: storage::CookieSessionStore
-//! [`RedisSessionStore`]: storage::RedisSessionStore
+//! [`CookieSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.CookieSessionStore.html
+//! [`MemorySessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.MemorySessionStore.html
+//! [`RedisSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.RedisSessionStore.html
+//! [`redis`]: https://docs.rs/redis
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -159,13 +171,12 @@ pub mod test_helpers {
         Key::generate()
     }
 
-    /// A ready-to-go acceptance test suite to verify that sessions behave as expected
-    /// regardless of the underlying session store.
+    /// A ready-to-go acceptance test suite to verify that sessions behave as expected regardless of
+    /// the underlying session store.
     ///
-    /// `is_invalidation_supported` must be set to `true` if the backend supports
-    /// "remembering" that a session has been invalidated (e.g. by logging out).
-    /// It should be to `false` if the backend allows multiple cookies to be active
-    /// at the same time (e.g. cookie store backend).
+    /// `is_invalidation_supported` must be set to `true` if the backend supports "remembering" that
+    /// a session has been invalidated (e.g. by logging out). It should be to `false` if the backend
+    /// allows multiple cookies to be active at the same time (e.g. cookie store backend).
     pub async fn acceptance_test_suite<F, Store>(store_builder: F, is_invalidation_supported: bool)
     where
         Store: SessionStore + 'static,
