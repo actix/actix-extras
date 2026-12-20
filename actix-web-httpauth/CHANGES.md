@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0
+
 - Use `tracing` for `BasicAuth` extraction failures and include the error and its sources in the `error` field.
 - Separate attributes in Bearer `WWW-Authenticate` challenges with commas, per RFC 6750.
 - Use `std::future::{ready, Ready}` instead of `actix-utils` types.
