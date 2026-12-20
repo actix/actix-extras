@@ -40,9 +40,18 @@ pub enum AggregatedMessage {
 
 /// Stream of messages from a WebSocket client, with continuations aggregated.
 ///
-/// If a text message contains invalid UTF-8, the stream returns [`ProtocolError::Io`] with
-/// [`io::ErrorKind::InvalidData`]. The inner error is a [`std::str::Utf8Error`] for both single-frame
-/// and fragmented messages.
+/// # Errors
+///
+/// The stream forwards errors from [`MessageStream`] and does not send a close frame automatically.
+///
+/// - Invalid UTF-8 in single-frame or fragmented text yields [`ProtocolError::Io`] with
+///   [`io::ErrorKind::InvalidData`]. Check for [`std::str::Utf8Error`] via [`io::Error::get_ref()`]
+///   before sending [`CloseCode::Invalid`](crate::CloseCode::Invalid) (1007).
+/// - Exceeding the [frame limit](MessageStream::max_frame_size()) or the
+///   [fragmented message limit](Self::max_continuation_size()) yields [`ProtocolError::Overflow`].
+///   For the message limit, the stream reports the error once and discards the remaining fragments.
+/// - A payload read failure yields [`ProtocolError::Io`] wrapping the original
+///   [`PayloadError`](actix_web::error::PayloadError).
 pub struct AggregatedMessageStream {
     stream: MessageStream,
     current_size: usize,
@@ -104,12 +113,6 @@ impl AggregatedMessageStream {
     }
 }
 
-fn size_error() -> Poll<Option<Result<AggregatedMessage, ProtocolError>>> {
-    Poll::Ready(Some(Err(ProtocolError::Io(io::Error::other(
-        "Exceeded maximum continuation size",
-    )))))
-}
-
 impl Stream for AggregatedMessageStream {
     type Item = Result<AggregatedMessage, ProtocolError>;
 
@@ -135,7 +138,7 @@ impl Stream for AggregatedMessageStream {
                             this.current_size = 0;
                             this.continuations.clear();
                             this.overflowed = true;
-                            return size_error();
+                            return Poll::Ready(Some(Err(ProtocolError::Overflow)));
                         }
 
                         // Avoid unbounded growth when receiving unlimited empty continuation frames.
@@ -158,7 +161,7 @@ impl Stream for AggregatedMessageStream {
                             this.current_size = 0;
                             this.continuations.clear();
                             this.overflowed = true;
-                            return size_error();
+                            return Poll::Ready(Some(Err(ProtocolError::Overflow)));
                         }
 
                         // Avoid unbounded growth when receiving unlimited empty continuation frames.
@@ -180,7 +183,7 @@ impl Stream for AggregatedMessageStream {
                             this.current_size = 0;
                             this.continuations.clear();
                             this.overflowed = true;
-                            return size_error();
+                            return Poll::Ready(Some(Err(ProtocolError::Overflow)));
                         }
 
                         // Avoid unbounded growth when receiving unlimited empty continuation frames.
@@ -207,7 +210,7 @@ impl Stream for AggregatedMessageStream {
                             this.current_size = 0;
                             this.continuations.clear();
 
-                            return size_error();
+                            return Poll::Ready(Some(Err(ProtocolError::Overflow)));
                         }
 
                         // Avoid unbounded growth when receiving unlimited empty continuation frames.
@@ -507,9 +510,10 @@ mod tests {
                 assert!(fut.poll(cx).is_ready(), "Sending should not yield");
             }
 
+            let poll = stream.as_mut().poll_next(cx);
             assert!(
-                matches!(stream.as_mut().poll_next(cx), Poll::Ready(Some(Err(_)))),
-                "expected one overflow error"
+                matches!(poll, Poll::Ready(Some(Err(ProtocolError::Overflow)))),
+                "expected one overflow error, got {poll:?}"
             );
 
             assert!(
