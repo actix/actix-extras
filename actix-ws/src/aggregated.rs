@@ -414,7 +414,7 @@ mod tests {
     async fn utf8_split_across_three_frames() {
         use std::{io::ErrorKind, str::Utf8Error};
 
-        use futures_util::FutureExt;
+        use futures_util::FutureExt as _;
 
         use super::ProtocolError;
 
