@@ -264,19 +264,26 @@ fn collect(continuations: &mut Vec<Bytes>, total_len: usize) -> Bytes {
 
 #[cfg(test)]
 mod tests {
-    use std::{future::Future, task::Poll};
+    use std::{
+        future::{poll_fn, Future},
+        io, iter,
+        pin::pin,
+        str::Utf8Error,
+        task::Poll,
+    };
 
     use futures_core::Stream;
+    use futures_util::FutureExt as _;
 
-    use super::{AggregatedMessage, Bytes, Item, Message, MessageStream};
+    use super::*;
     use crate::stream::tests::payload_pair;
 
     #[tokio::test]
     async fn aggregates_continuations() {
-        std::future::poll_fn(move |cx| {
+        poll_fn(move |cx| {
             let (mut tx, rx) = payload_pair(8);
             let message_stream = MessageStream::new(rx).aggregate_continuations();
-            let mut stream = std::pin::pin!(message_stream);
+            let mut stream = pin!(message_stream);
 
             let messages = [
                 Message::Continuation(Item::FirstText(Bytes::from(b"first".to_vec()))),
@@ -294,7 +301,7 @@ mod tests {
                 );
 
                 let fut = tx.send(msg);
-                let fut = std::pin::pin!(fut);
+                let fut = pin!(fut);
 
                 assert!(fut.poll(cx).is_ready(), "Sending should not yield");
 
@@ -323,10 +330,10 @@ mod tests {
 
     #[tokio::test]
     async fn aggregates_consecutive_continuations() {
-        std::future::poll_fn(move |cx| {
+        poll_fn(move |cx| {
             let (mut tx, rx) = payload_pair(8);
             let message_stream = MessageStream::new(rx).aggregate_continuations();
-            let mut stream = std::pin::pin!(message_stream);
+            let mut stream = pin!(message_stream);
 
             let messages = vec![
                 Message::Continuation(Item::FirstText(Bytes::from(b"first".to_vec()))),
@@ -341,7 +348,7 @@ mod tests {
             );
 
             let fut = tx.send_many(messages);
-            let fut = std::pin::pin!(fut);
+            let fut = pin!(fut);
 
             assert!(fut.poll(cx).is_ready(), "Sending should not yield");
 
@@ -362,10 +369,10 @@ mod tests {
 
     #[tokio::test]
     async fn ignores_empty_continuation_chunks() {
-        std::future::poll_fn(move |cx| {
+        poll_fn(move |cx| {
             let (mut tx, rx) = payload_pair(8);
             let message_stream = MessageStream::new(rx).aggregate_continuations();
-            let mut stream = std::pin::pin!(message_stream);
+            let mut stream = pin!(message_stream);
 
             let poll = stream.as_mut().poll_next(cx);
             assert!(
@@ -375,13 +382,13 @@ mod tests {
 
             // start continuation with empty chunk, then send a bunch of empty continuation chunks;
             // they should not be buffered (would otherwise cause unbounded `Vec` growth).
-            let messages = std::iter::once(Message::Continuation(Item::FirstText(Bytes::new())))
+            let messages = iter::once(Message::Continuation(Item::FirstText(Bytes::new())))
                 .chain((0..128).map(|_| Message::Continuation(Item::Continue(Bytes::new()))))
                 .collect::<Vec<_>>();
 
             {
                 let fut = tx.send_many(messages);
-                let fut = std::pin::pin!(fut);
+                let fut = pin!(fut);
                 assert!(fut.poll(cx).is_ready(), "Sending should not yield");
             }
 
@@ -394,7 +401,7 @@ mod tests {
             // end continuation; this should yield an empty text message.
             {
                 let fut = tx.send(Message::Continuation(Item::Last(Bytes::new())));
-                let fut = std::pin::pin!(fut);
+                let fut = pin!(fut);
                 assert!(fut.poll(cx).is_ready(), "Sending should not yield");
             }
 
@@ -412,56 +419,53 @@ mod tests {
 
     #[tokio::test]
     async fn utf8_split_across_three_frames() {
-        use std::{io::ErrorKind, str::Utf8Error};
+        use super::Message::Continuation;
 
-        use futures_util::FutureExt as _;
-
-        use super::ProtocolError;
-
-        // Replacing the middle byte of '€' with '(' breaks the UTF-8 sequence.
-        for middle in [b"\x82", b"("] {
+        async fn recv_text(middle: &'static [u8]) -> Result<AggregatedMessage, ProtocolError> {
             let (mut tx, rx) = payload_pair(1);
             let mut stream = MessageStream::new(rx).aggregate_continuations();
 
-            for item in [
-                Item::FirstText(Bytes::from_static(b"a\xe2")),
-                Item::Continue(Bytes::from_static(middle)),
-            ] {
-                tx.send(Message::Continuation(item)).await;
-                assert!(stream.recv().now_or_never().is_none());
-            }
+            tx.send(Continuation(Item::FirstText(Bytes::from_static(b"a\xe2"))))
+                .await;
+            assert!(stream.recv().now_or_never().is_none());
 
-            let last = Item::Last(Bytes::from_static(b"\xac"));
-            tx.send(Message::Continuation(last)).await;
+            tx.send(Continuation(Item::Continue(Bytes::from_static(middle))))
+                .await;
+            assert!(stream.recv().now_or_never().is_none());
+
+            tx.send(Continuation(Item::Last(Bytes::from_static(b"\xac"))))
+                .await;
+
             drop(tx);
 
-            let result = stream.recv().await.unwrap();
-            if middle == b"\x82" {
-                assert_eq!(result.unwrap(), AggregatedMessage::Text("a€".into()));
-            } else {
-                let Err(ProtocolError::Io(err)) = result else {
-                    panic!("expected an I/O error, got {result:?}");
-                };
-
-                assert_eq!(err.kind(), ErrorKind::InvalidData);
-                let err = err
-                    .get_ref()
-                    .and_then(|err| err.downcast_ref::<Utf8Error>())
-                    .expect("expected the original UTF-8 error");
-
-                assert_eq!(err.valid_up_to(), 1);
-                assert_eq!(err.error_len(), Some(1));
-            }
+            stream.recv().await.unwrap()
         }
+
+        let msg = recv_text(b"\x82").await.unwrap();
+        assert_eq!(msg, AggregatedMessage::Text("a€".into()));
+
+        // Replacing the middle byte of '€' with '(' breaks the UTF-8 sequence.
+        let ProtocolError::Io(err) = recv_text(b"(").await.unwrap_err() else {
+            panic!("expected an I/O error");
+        };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        let err = err
+            .get_ref()
+            .and_then(|err| err.downcast_ref::<Utf8Error>())
+            .expect("expected the original UTF-8 error");
+
+        assert_eq!(err.valid_up_to(), 1);
+        assert_eq!(err.error_len(), Some(1));
     }
 
     #[tokio::test]
     async fn stream_closes() {
-        std::future::poll_fn(move |cx| {
+        poll_fn(move |cx| {
             let (tx, rx) = payload_pair(8);
             drop(tx);
             let message_stream = MessageStream::new(rx).aggregate_continuations();
-            let mut stream = std::pin::pin!(message_stream);
+            let mut stream = pin!(message_stream);
 
             let poll = stream.as_mut().poll_next(cx);
             assert!(
@@ -476,12 +480,12 @@ mod tests {
 
     #[tokio::test]
     async fn continuation_overflow_errors_once_and_recovers() {
-        std::future::poll_fn(move |cx| {
+        poll_fn(move |cx| {
             let (mut tx, rx) = payload_pair(8);
             let message_stream = MessageStream::new(rx)
                 .aggregate_continuations()
                 .max_continuation_size(4);
-            let mut stream = std::pin::pin!(message_stream);
+            let mut stream = pin!(message_stream);
 
             let poll = stream.as_mut().poll_next(cx);
             assert!(
@@ -499,7 +503,7 @@ mod tests {
 
             {
                 let fut = tx.send_many(messages);
-                let fut = std::pin::pin!(fut);
+                let fut = pin!(fut);
                 assert!(fut.poll(cx).is_ready(), "Sending should not yield");
             }
 
