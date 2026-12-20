@@ -61,6 +61,14 @@ impl AggregatedMessageStream {
         }
     }
 
+    /// Automatically replies to Ping frames as you poll the stream and omits them from the messages
+    /// it yields. See [`MessageStream::auto_pong()`] for details.
+    #[must_use]
+    pub fn auto_pong(mut self) -> Self {
+        self.stream = self.stream.auto_pong();
+        self
+    }
+
     /// Sets the maximum allowed size for aggregated continuations, in bytes.
     ///
     /// By default, up to 1 MiB is allowed.

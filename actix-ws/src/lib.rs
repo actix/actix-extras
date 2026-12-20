@@ -1,7 +1,8 @@
 //! WebSockets for Actix Web.
 //!
 //! Use the [`WebSocket`] extractor to accept a connection. Return its response from the handler
-//! and spawn a task to handle messages.
+//! and spawn a task to handle messages. Call [`AggregatedMessageStream::auto_pong()`] to reply to
+//! Ping frames automatically as you read messages.
 //!
 //! # Examples
 //!
@@ -13,9 +14,10 @@
 //! use actix_ws::{AggregatedMessage, WebSocket};
 //!
 //! #[get("/ws")]
-//! async fn ws(WebSocket { response, mut session, mut stream }: WebSocket) -> HttpResponse {
+//! async fn ws(WebSocket { response, mut session, stream }: WebSocket) -> HttpResponse {
 //!     // handle messages in a separate task
 //!     spawn_local(async move {
+//!         let mut stream = stream.auto_pong();
 //!         let mut interval = interval(Duration::from_secs(5));
 //!
 //!         loop {
@@ -44,10 +46,6 @@
 //!                     if session.text(text).await.is_err() {
 //!                         return;
 //!                     }
-//!                 }
-//!
-//!                 AggregatedMessage::Ping(bytes) => {
-//!                     let _ = session.pong(&bytes).await;
 //!                 }
 //!
 //!                 AggregatedMessage::Close(reason) => {
@@ -81,7 +79,6 @@ use actix_http::{
     ws::handshake,
 };
 use actix_web::{http::header, web, HttpRequest, HttpResponse};
-use tokio::sync::{mpsc::channel, oneshot};
 
 mod aggregated;
 pub mod codec;
@@ -98,7 +95,8 @@ pub use self::{
 
 /// Begin handling websocket traffic
 ///
-/// To negotiate sub-protocols via `Sec-WebSocket-Protocol`, use [`handle_with_protocols`].
+/// To negotiate sub-protocols via `Sec-WebSocket-Protocol`, use [`handle_with_protocols()`].
+/// To reply to Ping frames automatically, use [`MessageStream::auto_pong()`].
 ///
 /// ```no_run
 /// use std::io;
@@ -167,20 +165,14 @@ fn handle_payload(
     protocols: &[&str],
 ) -> Result<(HttpResponse, Session, MessageStream), actix_web::Error> {
     let mut response = handshake_with_protocols(req, protocols)?;
-    let (tx, rx) = channel(32);
-    let (connection_closed_tx, connection_closed_rx) = oneshot::channel();
+    let (response_body, session, stream) = stream::connection(body, 32);
 
     Ok((
         response
-            .message_body(
-                BodyStream::new(
-                    StreamingBody::new(rx).with_connection_close_signal(connection_closed_tx),
-                )
-                .boxed(),
-            )?
+            .message_body(BodyStream::new(response_body).boxed())?
             .into(),
-        Session::new(tx),
-        MessageStream::new(body).with_connection_close_signal(connection_closed_rx),
+        session,
+        stream,
     ))
 }
 
@@ -225,7 +217,8 @@ mod tests {
         HttpRequest,
     };
 
-    use super::handshake_with_protocols;
+    use super::{handle_payload, handshake_with_protocols, AggregatedMessage, Item, Message};
+    use crate::stream::tests::payload_pair;
 
     fn ws_request(protocols: Option<&'static str>) -> HttpRequest {
         let mut req = TestRequest::default()
@@ -245,6 +238,77 @@ mod tests {
         }
 
         req.to_http_request()
+    }
+
+    #[tokio::test]
+    async fn pings_are_manual_by_default() {
+        let (mut client, payload) = payload_pair(1);
+        let (response, session, mut stream) =
+            handle_payload(&ws_request(None), payload, &[]).unwrap();
+
+        client.send(Message::Ping("hello".into())).await;
+        assert!(matches!(stream.recv().await, Some(Ok(Message::Ping(bytes))) if bytes == "hello"));
+
+        session.close(None).await.unwrap();
+        let body = actix_web::body::to_bytes(response.into_body())
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), b"\x88\x00");
+    }
+
+    #[tokio::test]
+    async fn auto_pong_during_continuation() {
+        use std::{future::poll_fn, pin::Pin};
+
+        use actix_web::body::MessageBody as _;
+        use futures_util::FutureExt as _;
+
+        let (mut client, payload) = payload_pair(1);
+        let (response, session, stream) = handle_payload(&ws_request(None), payload, &[]).unwrap();
+        let mut body = response.into_body();
+        let mut stream = stream.aggregate_continuations().auto_pong();
+
+        client
+            .send_many(vec![
+                Message::Continuation(Item::FirstText("he".into())),
+                Message::Ping(b"\xff\x00"[..].into()),
+                Message::Ping(Default::default()),
+            ])
+            .await;
+
+        // The replies must be ready before the client sends the final fragment.
+        assert!(stream.recv().now_or_never().is_none());
+        let replies = poll_fn(|cx| Pin::new(&mut body).poll_next(cx))
+            .now_or_never()
+            .expect("expected automatic replies")
+            .unwrap()
+            .unwrap();
+        assert_eq!(replies.as_ref(), b"\x8a\x02\xff\x00\x8a\x00");
+
+        client
+            .send_many(vec![
+                Message::Continuation(Item::Last("llo".into())),
+                Message::Pong("heartbeat".into()),
+                Message::Close(None),
+            ])
+            .await;
+
+        assert_eq!(
+            stream.recv().await.unwrap().unwrap(),
+            AggregatedMessage::Text("hello".into())
+        );
+        assert_eq!(
+            stream.recv().await.unwrap().unwrap(),
+            AggregatedMessage::Pong("heartbeat".into())
+        );
+        assert_eq!(
+            stream.recv().await.unwrap().unwrap(),
+            AggregatedMessage::Close(None)
+        );
+
+        session.close(None).await.unwrap();
+        let body = actix_web::body::to_bytes(body).await.unwrap();
+        assert_eq!(body.as_ref(), b"\x88\x00");
     }
 
     #[test]

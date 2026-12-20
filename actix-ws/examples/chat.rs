@@ -66,10 +66,13 @@ async fn ws(
     body: web::Payload,
     chat: web::Data<Chat>,
 ) -> Result<HttpResponse, actix_web::Error> {
-    let (response, mut session, stream) = actix_ws::handle(&req, body)?;
+    let (response, session, stream) = actix_ws::handle(&req, body)?;
 
     // increase the maximum allowed frame size to 128KiB and aggregate continuation frames
-    let mut stream = stream.max_frame_size(128 * 1024).aggregate_continuations();
+    let mut stream = stream
+        .max_frame_size(128 * 1024)
+        .auto_pong()
+        .aggregate_continuations();
 
     chat.insert(session.clone()).await;
     tracing::info!("Inserted session");
@@ -97,12 +100,6 @@ async fn ws(
     actix_web::rt::spawn(async move {
         while let Some(Ok(msg)) = stream.recv().await {
             match msg {
-                AggregatedMessage::Ping(bytes) => {
-                    if session.pong(&bytes).await.is_err() {
-                        return;
-                    }
-                }
-
                 AggregatedMessage::Text(string) => {
                     tracing::info!("Relaying text, {string}");
                     chat.send(string).await;
