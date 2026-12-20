@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Raise the default size limit for incoming WebSocket frames from 64 KiB to 1 MiB and for aggregated messages from 1 MiB to 2 MiB.
+
 ## 0.4.1
 
 - Add `WebSocket` extractor.
