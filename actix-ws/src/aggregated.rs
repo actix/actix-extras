@@ -39,6 +39,10 @@ pub enum AggregatedMessage {
 }
 
 /// Stream of messages from a WebSocket client, with continuations aggregated.
+///
+/// If a text message contains invalid UTF-8, the stream returns [`ProtocolError::Io`] with
+/// [`io::ErrorKind::InvalidData`]. The inner error is a [`std::str::Utf8Error`] for both single-frame
+/// and fragmented messages.
 pub struct AggregatedMessageStream {
     stream: MessageStream,
     current_size: usize,
@@ -220,7 +224,7 @@ impl Stream for AggregatedMessageStream {
                                     Ok(bytestring) => Ok(AggregatedMessage::Text(bytestring)),
                                     Err(err) => Err(ProtocolError::Io(io::Error::new(
                                         io::ErrorKind::InvalidData,
-                                        err.to_string(),
+                                        err,
                                     ))),
                                 }))
                             }
@@ -404,6 +408,51 @@ mod tests {
             Poll::Ready(())
         })
         .await
+    }
+
+    #[tokio::test]
+    async fn utf8_split_across_three_frames() {
+        use std::{io::ErrorKind, str::Utf8Error};
+
+        use futures_util::FutureExt;
+
+        use super::ProtocolError;
+
+        // Replacing the middle byte of '€' with '(' breaks the UTF-8 sequence.
+        for middle in [b"\x82", b"("] {
+            let (mut tx, rx) = payload_pair(1);
+            let mut stream = MessageStream::new(rx).aggregate_continuations();
+
+            for item in [
+                Item::FirstText(Bytes::from_static(b"a\xe2")),
+                Item::Continue(Bytes::from_static(middle)),
+            ] {
+                tx.send(Message::Continuation(item)).await;
+                assert!(stream.recv().now_or_never().is_none());
+            }
+
+            let last = Item::Last(Bytes::from_static(b"\xac"));
+            tx.send(Message::Continuation(last)).await;
+            drop(tx);
+
+            let result = stream.recv().await.unwrap();
+            if middle == b"\x82" {
+                assert_eq!(result.unwrap(), AggregatedMessage::Text("a€".into()));
+            } else {
+                let Err(ProtocolError::Io(err)) = result else {
+                    panic!("expected an I/O error, got {result:?}");
+                };
+
+                assert_eq!(err.kind(), ErrorKind::InvalidData);
+                let err = err
+                    .get_ref()
+                    .and_then(|err| err.downcast_ref::<Utf8Error>())
+                    .expect("expected the original UTF-8 error");
+
+                assert_eq!(err.valid_up_to(), 1);
+                assert_eq!(err.error_len(), Some(1));
+            }
+        }
     }
 
     #[tokio::test]
