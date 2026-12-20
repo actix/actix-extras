@@ -9,9 +9,8 @@ use crate::{handle_payload, AggregatedMessageStream, Session};
 /// Return `response` from the handler to complete the upgrade, and move `session` and `stream` into
 /// a task to process messages. Extraction alone does not send the response or start a task.
 ///
-/// Continuation frames are aggregated into complete messages. Use [`handle()`](crate::handle) to
-/// receive individual frames instead or tweak frame/continuation size limits. The defaults should
-/// work for most use cases.
+/// The extractor accepts frames up to 1 MiB and aggregates fragmented messages up to 2 MiB.
+/// Use [`handle()`](crate::handle) to receive individual frames or change these limits.
 ///
 /// This extractor takes ownership of the request payload, so it cannot be combined with another
 /// body extractor.

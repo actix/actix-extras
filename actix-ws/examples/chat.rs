@@ -68,7 +68,7 @@ async fn ws(
 ) -> Result<HttpResponse, actix_web::Error> {
     let (response, mut session, stream) = actix_ws::handle(&req, body)?;
 
-    // increase the maximum allowed frame size to 128KiB and aggregate continuation frames
+    // limit frames to 128 KiB and aggregate continuation frames
     let mut stream = stream.max_frame_size(128 * 1024).aggregate_continuations();
 
     chat.insert(session.clone()).await;

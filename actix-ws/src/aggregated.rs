@@ -54,7 +54,7 @@ impl AggregatedMessageStream {
         AggregatedMessageStream {
             stream,
             current_size: 0,
-            max_size: 1024 * 1024,
+            max_size: 2 * 1024 * 1024,
             continuations: Vec::new(),
             continuation_kind: ContinuationKind::Binary,
             overflowed: false,
@@ -63,12 +63,12 @@ impl AggregatedMessageStream {
 
     /// Sets the maximum allowed size for aggregated continuations, in bytes.
     ///
-    /// By default, up to 1 MiB is allowed.
+    /// The default limit is 2 MiB.
     ///
     /// ```no_run
     /// # use actix_ws::AggregatedMessageStream;
     /// # async fn test(stream: AggregatedMessageStream) {
-    /// // increase the allowed size from 1MB to 8MB
+    /// // Allow fragmented messages up to 8 MiB.
     /// let mut stream = stream.max_continuation_size(8 * 1024 * 1024);
     ///
     /// while let Some(Ok(msg)) = stream.recv().await {
