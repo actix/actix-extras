@@ -3,7 +3,22 @@ name: Benchmark
 on:
   push:
     branches: [main]
+    paths:
+      - .github/workflows/benchmark.yml
+      - .cargo/config.toml
+      - Cargo.toml
+      - Cargo.lock
+      - russe/Cargo.toml
+      - russe/src/**
+      - russe/benches/**
   pull_request:
+    paths:
+      - .github/workflows/benchmark.yml
+      - .cargo/config.toml
+      - Cargo.toml
+      - russe/Cargo.toml
+      - russe/src/**
+      - russe/benches/**
 
 permissions:
   contents: read
