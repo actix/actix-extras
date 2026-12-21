@@ -41,10 +41,10 @@ jobs:
         with:
           toolchain: nightly
 
-      - name: Install cargo-hack,cargo-ci-cache-clean,just
+      - name: Install cargo-hack,just
         uses: taiki-e/install-action@v2.90.11
         with:
-          tool: cargo-hack,cargo-ci-cache-clean,just
+          tool: cargo-hack,just
 
       - name: check minimal
         run: cargo ci-min
@@ -62,9 +62,6 @@ jobs:
       - name: tests (actix-settings)
         timeout-minutes: 40
         run: just ci-test-actix-settings
-
-      - name: CI cache clean
-        run: cargo-ci-cache-clean
 
   build_and_test_other_nightly:
     strategy:
@@ -97,10 +94,10 @@ jobs:
         with:
           toolchain: nightly
 
-      - name: Install cargo-hack,cargo-ci-cache-clean,just
+      - name: Install cargo-hack,just
         uses: taiki-e/install-action@v2.90.11
         with:
-          tool: cargo-hack,cargo-ci-cache-clean,just
+          tool: cargo-hack,just
 
       - name: check minimal
         run: cargo ci-min
@@ -118,6 +115,3 @@ jobs:
       - name: tests (actix-settings)
         timeout-minutes: 40
         run: just ci-test-actix-settings
-
-      - name: CI cache clean
-        run: cargo-ci-cache-clean

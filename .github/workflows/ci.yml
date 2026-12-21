@@ -54,10 +54,10 @@ jobs:
         with:
           toolchain: ${{ matrix.version.version }}
 
-      - name: Install cargo-hack,cargo-ci-cache-clean,just
+      - name: Install cargo-hack,just
         uses: taiki-e/install-action@v2.90.11
         with:
-          tool: cargo-hack,cargo-ci-cache-clean,just
+          tool: cargo-hack,just
 
       - name: workaround MSRV issues
         if: matrix.version.name == 'msrv'
@@ -83,9 +83,6 @@ jobs:
       - name: tests (tracing-actix-web)
         timeout-minutes: 40
         run: just ci-test-tracing-actix-web
-
-      - name: CI cache clean
-        run: cargo-ci-cache-clean
 
   build_and_test_other:
     strategy:
@@ -132,10 +129,10 @@ jobs:
         with:
           toolchain: ${{ matrix.version.version }}
 
-      - name: Install cargo-hack, cargo-ci-cache-clean, just
+      - name: Install cargo-hack, just
         uses: taiki-e/install-action@v2.90.11
         with:
-          tool: cargo-hack,cargo-ci-cache-clean,just
+          tool: cargo-hack,just
 
       - wait: [openssl]
 
@@ -170,9 +167,6 @@ jobs:
       - name: tests (tracing-actix-web)
         timeout-minutes: 40
         run: just ci-test-tracing-actix-web
-
-      - name: CI cache clean
-        run: cargo-ci-cache-clean
 
   doc_tests:
     name: Documentation Tests
