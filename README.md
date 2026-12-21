@@ -34,7 +34,18 @@ Community crates are listed at <https://actix.rs/community/crates>.
 ## Sponsors
 
 <a href="https://www.blacksmith.sh/">
-  <img src=".github/sponsors/blacksmith.png" alt="CI powered by Blacksmith" width="280" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/blacksmith-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/sponsors/blacksmith-logo-light.svg" />
+    <img alt="CI powered by Blacksmith" src=".github/sponsors/blacksmith-logo-light.svg" width="280" />
+  </picture>
+</a>
+<a href="https://codspeed.io/?utm_source=oss-sponsorship&utm_medium=actix">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/codspeed-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/sponsors/codspeed-logo-light.svg" />
+    <img alt="CodSpeed logo" src=".github/sponsors/codspeed-logo-light.svg" width="280" />
+  </picture>
 </a>
 
 <!-- REFERENCES -->
