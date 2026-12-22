@@ -64,7 +64,11 @@ Use `WebSocket` or `handle()` to process messages on the connection's worker. Th
 
 Use `handle_shared_session()` to send messages from other workers or threads. The incoming stream stays on the connection's worker. The shared session and its clones share a queue of 32 outgoing messages.
 
-See [the chat example](examples/chat.rs) for a room shared across workers.
+Use `SharedWebSocket` or `handle_shared()` to move the session and incoming stream to another thread. Return the handshake response on the original worker. A local task forwards up to 16 payload chunks through a bounded channel. The receiving task decodes frames. The outgoing queue still holds up to 32 messages.
+
+To distribute work across a multi-threaded Tokio runtime, capture its handle before starting `HttpServer` and pass it to the handler through app data. See [the chat example](examples/chat.rs).
+
+If only the incoming stream needs to move, call `stream.into_send_stream(capacity)` on the worker. The capacity counts payload chunks, which can contain part of a frame or multiple frames.
 
 ## Typed Messages (Optional)
 
@@ -78,7 +82,7 @@ cargo run -p actix-ws --features serde-json --example json
 
 ## WebSocket Sub-Protocols
 
-Use `handle_with_protocols()` or `handle_shared_session_with_protocols()` when your server supports one or more `Sec-WebSocket-Protocol` values.
+Use `handle_with_protocols()`, `handle_shared_session_with_protocols()`, or `handle_shared_with_protocols()` when your server supports one or more `Sec-WebSocket-Protocol` values.
 
 ```rust
 let (response, session, msg_stream) = actix_ws::handle_with_protocols(
