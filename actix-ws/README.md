@@ -60,15 +60,24 @@ async fn main() -> std::io::Result<()> {
 
 ## Choosing a worker
 
-Use `WebSocket` or `handle()` to process messages on the connection's worker. The session and its clones stay on that worker. All clones share a queue of 32 outgoing messages.
+We recommend `WebSocket` or `handle()` for most applications. Process messages on the connection's worker and keep the session and its clones there. All clones share a queue of 32 outgoing messages.
+
+The [chat example](examples/chat.rs) uses one worker so all clients join the same room. Run `cargo run -p actix-ws --example chat` and open <http://127.0.0.1:8080/> in two tabs.
 
 Use `handle_shared_session()` to send messages from other workers or threads. The incoming stream stays on the connection's worker. The shared session and its clones share a queue of 32 outgoing messages.
 
 Use `SharedWebSocket` or `handle_shared()` to move the session and incoming stream to another thread. Return the handshake response on the original worker. A local task forwards up to 16 payload chunks through a bounded channel. The receiving task decodes frames. The outgoing queue still holds up to 32 messages.
 
-To distribute work across a multi-threaded Tokio runtime, capture its handle before starting `HttpServer` and pass it to the handler through app data. See [the chat example](examples/chat.rs).
+To distribute work across a multi-threaded Tokio runtime, capture its handle before starting `HttpServer` and pass it to the handler through app data.
 
 If only the incoming stream needs to move, call `stream.into_send_stream(capacity)` on the worker. The capacity counts payload chunks, which can contain part of a frame or multiple frames.
+
+### Shared chat example
+
+Run `cargo run -p actix-ws --example shared` and open these two pages in separate tabs. Both join the [same chat room](examples/shared.rs).
+
+- <http://127.0.0.1:8080/session/> uses `SharedSession` to broadcast across threads and reads messages on the Actix worker.
+- <http://127.0.0.1:8080/socket/> uses `SharedWebSocket` to move both the session and the incoming stream to the Tokio pool.
 
 ## Typed Messages (Optional)
 
