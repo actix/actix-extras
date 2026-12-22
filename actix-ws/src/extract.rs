@@ -2,7 +2,7 @@ use std::future::{ready, Ready};
 
 use actix_web::{dev::Payload, Error, FromRequest, HttpRequest, HttpResponse};
 
-use crate::{handle_payload, AggregatedMessageStream, Session};
+use crate::{handle_payload, session, AggregatedMessageStream, Session};
 
 /// Extracts an upgraded WebSocket connection.
 ///
@@ -73,11 +73,13 @@ impl FromRequest for WebSocket {
 
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
         ready(
-            handle_payload(req, payload.take(), &[]).map(|(response, session, stream)| Self {
-                response,
-                session,
-                stream: stream.aggregate_continuations(),
-            }),
+            handle_payload(req, payload.take(), &[], session::local_channel).map(
+                |(response, session, stream)| Self {
+                    response,
+                    session,
+                    stream: stream.aggregate_continuations(),
+                },
+            ),
         )
     }
 }
