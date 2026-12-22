@@ -25,6 +25,10 @@ jobs:
     runs-on: ${{ matrix.target.os }}
 
     services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2
+        ports:
+          - 8000:8000
       redis:
         image: redis:5.0.7
         ports:

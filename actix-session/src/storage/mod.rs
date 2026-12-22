@@ -2,7 +2,14 @@
 
 #[cfg(feature = "cookie-session")]
 mod cookie;
-#[cfg(any(feature = "cookie-session", feature = "redis-session", test))]
+#[cfg(feature = "dynamodb")]
+mod dynamodb;
+#[cfg(any(
+    feature = "cookie-session",
+    feature = "dynamodb",
+    feature = "redis-session",
+    test
+))]
 mod format;
 mod interface;
 #[cfg(feature = "memory-session")]
@@ -14,6 +21,8 @@ mod utils;
 
 #[cfg(feature = "cookie-session")]
 pub use self::cookie::CookieSessionStore;
+#[cfg(feature = "dynamodb")]
+pub use self::dynamodb::{DynamoDbSessionStore, DynamoDbSessionStoreBuilder};
 #[cfg(feature = "memory-session")]
 pub use self::memory::MemorySessionStore;
 #[cfg(feature = "redis-session")]

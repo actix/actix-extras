@@ -19,6 +19,7 @@ all-features = true
 [features]
 default = []
 cookie-session = []
+dynamodb = ["dep:aws-sdk-dynamodb"]
 memory-session = ["dep:parking_lot"]
 redis-session = ["dep:redis"]
 redis-session-native-tls = ["redis-session", "redis/tokio-native-tls-comp"]
@@ -38,6 +39,9 @@ serde = { version = "1" }
 serde_json = { version = "1" }
 tracing = "0.1"
 
+# dynamodb
+aws-sdk-dynamodb = { version = "1", default-features = false, optional = true }
+
 # memory-session
 parking_lot = { version = "0.12", optional = true }
 
@@ -49,6 +53,7 @@ deadpool-redis = { version = "0.23", optional = true }
 actix-session = { path = ".", features = ["cookie-session", "memory-session", "redis-session"] }
 actix-test = "0.1"
 actix-web = { version = "4", default-features = false, features = ["cookies", "secure-cookies", "macros"] }
+aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 tokio = { version = "1.51", features = ["macros", "rt", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
