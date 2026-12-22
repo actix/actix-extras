@@ -17,9 +17,9 @@ use actix_web::{
 };
 use bytestring::ByteString;
 use futures_core::stream::Stream;
-use tokio::sync::{mpsc::Receiver, oneshot};
+use tokio::sync::oneshot;
 
-use crate::AggregatedMessageStream;
+use crate::{session::SessionReceiver, AggregatedMessageStream};
 
 // RFC 6455: Control frames MUST have payload length <= 125 bytes.
 // Close payload is: 2-byte close code + optional UTF-8 reason, therefore the reason is <= 123 bytes.
@@ -28,23 +28,19 @@ const MAX_CLOSE_REASON_BYTES: usize = MAX_CONTROL_PAYLOAD_BYTES - 2;
 
 /// Response body for a WebSocket.
 pub struct StreamingBody {
-    session_rx: Receiver<Message>,
+    session_rx: Option<SessionReceiver>,
     connection_closed: Option<oneshot::Sender<()>>,
-    messages: VecDeque<Message>,
     buf: BytesMut,
     codec: Codec,
-    closing: bool,
 }
 
 impl StreamingBody {
-    pub(super) fn new(session_rx: Receiver<Message>) -> Self {
+    pub(super) fn new(session_rx: SessionReceiver) -> Self {
         StreamingBody {
-            session_rx,
+            session_rx: Some(session_rx),
             connection_closed: None,
-            messages: VecDeque::new(),
             buf: BytesMut::new(),
             codec: Codec::new(),
-            closing: false,
         }
     }
 
@@ -142,27 +138,16 @@ impl Stream for StreamingBody {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
 
-        // If close has been initiated and there is no pending buffered data, end the stream.
-        if this.closing && this.buf.is_empty() {
-            return Poll::Ready(None);
-        }
-
-        if !this.closing {
-            loop {
-                match Pin::new(&mut this.session_rx).poll_recv(cx) {
-                    Poll::Ready(Some(msg)) => {
-                        this.messages.push_back(msg);
-                    }
-                    Poll::Ready(None) => {
-                        this.closing = true;
-                        break;
-                    }
-                    Poll::Pending => break,
+        while let Some(rx) = &mut this.session_rx {
+            let mut msg = match rx.poll_recv(cx) {
+                Poll::Ready(Some(msg)) => msg,
+                Poll::Ready(None) => {
+                    this.session_rx = None;
+                    break;
                 }
-            }
-        }
+                Poll::Pending => break,
+            };
 
-        while let Some(mut msg) = this.messages.pop_front() {
             let is_close = matches!(msg, Message::Close(_));
 
             // Avoid emitting invalid control frames. Some clients (e.g., Chromium-based browsers)
@@ -195,9 +180,7 @@ impl Stream for StreamingBody {
             if is_close {
                 // A WebSocket Close frame is terminal. End the response body after flushing this
                 // frame, even if there are still `Session` clones holding the sender.
-                this.closing = true;
-                this.session_rx.close();
-                this.messages.clear();
+                this.session_rx = None;
                 break;
             }
         }
@@ -208,7 +191,7 @@ impl Stream for StreamingBody {
             return Poll::Ready(Some(Ok(mem::take(&mut this.buf).freeze())));
         }
 
-        if this.closing {
+        if this.session_rx.is_none() {
             return Poll::Ready(None);
         }
 
@@ -317,6 +300,7 @@ pub(crate) mod tests {
 
     use actix_http::{error::PayloadError, ws::ProtocolError};
     use futures_core::Stream;
+    use futures_util::SinkExt as _;
     use tokio::sync::{
         mpsc::{Receiver, Sender},
         oneshot,
@@ -530,7 +514,7 @@ pub(crate) mod tests {
         }
 
         std::future::poll_fn(move |cx| {
-            let (_tx, rx) = tokio::sync::mpsc::channel(1);
+            let (_tx, rx) = crate::session::local_channel();
             let (connection_closed_tx, connection_closed_rx) = oneshot::channel();
 
             let response_body =
@@ -566,7 +550,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn stream_produces_bytes_from_messages() {
         std::future::poll_fn(move |cx| {
-            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let (mut tx, rx) = crate::session::local_channel();
 
             let stream = StreamingBody::new(rx);
 
@@ -607,7 +591,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn stream_processes_many_consecutive_messages() {
         std::future::poll_fn(move |cx| {
-            let (tx, rx) = tokio::sync::mpsc::channel(3);
+            let (mut tx, rx) = crate::session::local_channel();
 
             let stream = StreamingBody::new(rx);
 
@@ -644,7 +628,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn stream_closes_after_close_message_even_if_sender_alive() {
         std::future::poll_fn(move |cx| {
-            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let (mut tx, rx) = crate::session::local_channel();
 
             let stream = StreamingBody::new(rx);
             let mut stream = std::pin::pin!(stream);
@@ -680,7 +664,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn stream_closes() {
         std::future::poll_fn(move |cx| {
-            let (tx, rx) = tokio::sync::mpsc::channel(3);
+            let (tx, rx) = crate::session::local_channel();
 
             drop(tx);
             let stream = StreamingBody::new(rx);
@@ -704,7 +688,7 @@ pub(crate) mod tests {
         use actix_http::ws::{CloseCode, CloseReason, Frame};
         use futures_util::StreamExt as _;
 
-        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (mut tx, rx) = crate::session::local_channel();
         let mut stream = StreamingBody::new(rx);
 
         let reason = CloseReason {
@@ -746,7 +730,7 @@ pub(crate) mod tests {
         use actix_http::ws::{CloseCode, CloseReason, Frame};
         use futures_util::StreamExt as _;
 
-        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (mut tx, rx) = crate::session::local_channel();
         let mut stream = StreamingBody::new(rx);
 
         // Create a reason where truncating at 123 bytes would split a multi-byte UTF-8 character.
@@ -790,7 +774,7 @@ pub(crate) mod tests {
         use actix_http::ws::Frame;
         use futures_util::StreamExt as _;
 
-        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (mut tx, rx) = crate::session::local_channel();
         let mut stream = StreamingBody::new(rx);
 
         let payload = Bytes::from(vec![0xAA; 200]);
@@ -827,7 +811,7 @@ pub(crate) mod tests {
         use actix_http::ws::Frame;
         use futures_util::StreamExt as _;
 
-        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (mut tx, rx) = crate::session::local_channel();
         let mut stream = StreamingBody::new(rx);
 
         let payload = Bytes::from(vec![0xBB; 200]);

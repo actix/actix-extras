@@ -81,7 +81,7 @@ use actix_http::{
     ws::handshake,
 };
 use actix_web::{http::header, web, HttpRequest, HttpResponse};
-use tokio::sync::{mpsc::channel, oneshot};
+use tokio::sync::oneshot;
 
 mod aggregated;
 pub mod codec;
@@ -96,9 +96,9 @@ pub use self::{
     stream::{MessageStream, StreamingBody},
 };
 
-/// Begin handling websocket traffic
+/// Accepts a WebSocket connection on the current worker.
 ///
-/// To negotiate sub-protocols via `Sec-WebSocket-Protocol`, use [`handle_with_protocols`].
+/// Use [`handle_with_protocols()`] to negotiate subprotocols.
 ///
 /// ```no_run
 /// use std::io;
@@ -167,7 +167,7 @@ fn handle_payload(
     protocols: &[&str],
 ) -> Result<(HttpResponse, Session, MessageStream), actix_web::Error> {
     let mut response = handshake_with_protocols(req, protocols)?;
-    let (tx, rx) = channel(32);
+    let (session, rx) = session::local_channel();
     let (connection_closed_tx, connection_closed_rx) = oneshot::channel();
 
     Ok((
@@ -179,7 +179,7 @@ fn handle_payload(
                 .boxed(),
             )?
             .into(),
-        Session::new(tx),
+        session,
         MessageStream::new(body).with_connection_close_signal(connection_closed_rx),
     ))
 }
