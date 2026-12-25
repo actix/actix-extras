@@ -37,7 +37,8 @@ pub struct Session<S = LocalSender> {
 
 /// A session that can be cloned and sent to other threads.
 ///
-/// Use [`handle_shared_session()`](crate::handle_shared_session) to obtain a shared session.
+/// Use [`handle_shared_session()`](crate::handle_shared_session) to keep the stream on the worker
+/// or [`SharedWebSocket`](crate::SharedWebSocket) to move both halves to another thread.
 pub type SharedSession = Session<SharedSender>;
 
 #[derive(Clone)]

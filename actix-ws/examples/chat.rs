@@ -11,7 +11,7 @@ use actix_ws::{AggregatedMessage, SharedSession};
 use bytestring::ByteString;
 use err_report::Report;
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
-use tokio::sync::Mutex;
+use tokio::{runtime::Handle, sync::Mutex};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::EnvFilter;
 
@@ -65,8 +65,9 @@ async fn ws(
     req: HttpRequest,
     body: web::Payload,
     chat: web::Data<Chat>,
+    pool: web::Data<Handle>,
 ) -> Result<HttpResponse, actix_web::Error> {
-    let (response, mut session, stream) = actix_ws::handle_shared_session(&req, body)?;
+    let (response, mut session, stream) = actix_ws::handle_shared(&req, body)?;
 
     // limit frames to 128 KiB and aggregate continuation frames
     let mut stream = stream.max_frame_size(128 * 1024).aggregate_continuations();
@@ -78,7 +79,7 @@ async fn ws(
 
     let mut session2 = session.clone();
     let alive2 = alive.clone();
-    actix_web::rt::spawn(async move {
+    pool.spawn(async move {
         let mut interval = actix_web::rt::time::interval(Duration::from_secs(5));
 
         loop {
@@ -94,7 +95,7 @@ async fn ws(
         }
     });
 
-    actix_web::rt::spawn(async move {
+    pool.spawn(async move {
         while let Some(Ok(msg)) = stream.recv().await {
             match msg {
                 AggregatedMessage::Ping(bytes) => {
@@ -132,7 +133,7 @@ async fn index() -> impl Responder {
     Html::new(include_str!("chat.html").to_owned())
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main]
 async fn main() -> io::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -143,11 +144,14 @@ async fn main() -> io::Result<()> {
         .init();
 
     let chat = Chat::new();
+    // Capture the multi-threaded runtime before Actix starts its worker runtimes.
+    let pool = web::Data::new(Handle::current());
 
     HttpServer::new(move || {
         App::new()
             .wrap(Logger::default())
             .app_data(web::Data::new(chat.clone()))
+            .app_data(pool.clone())
             .route("/", web::get().to(index))
             .route("/ws", web::get().to(ws))
     })

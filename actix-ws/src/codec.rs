@@ -15,7 +15,10 @@ use std::{
     task::{Context, Poll},
 };
 
-use actix_http::ws::{CloseReason, Message, ProtocolError};
+use actix_http::{
+    error::PayloadError,
+    ws::{CloseReason, Message, ProtocolError},
+};
 use actix_web::web::Bytes;
 use bytestring::ByteString;
 use futures_core::Stream;
@@ -211,18 +214,19 @@ where
 }
 
 /// A [`Stream`] of typed messages decoded from an [`AggregatedMessageStream`].
-pub struct CodecMessageStream<T, C> {
-    stream: AggregatedMessageStream,
+pub struct CodecMessageStream<T, C, P = AggregatedMessageStream> {
+    stream: P,
     codec: C,
     _phantom: PhantomData<fn() -> T>,
 }
 
-impl<T, C> CodecMessageStream<T, C>
+impl<T, C, P> CodecMessageStream<T, C, P>
 where
+    P: Stream<Item = Result<AggregatedMessage, ProtocolError>> + Unpin,
     C: MessageCodec<T>,
 {
     /// Constructs a new codec message stream wrapper.
-    pub fn new(stream: AggregatedMessageStream, codec: C) -> Self {
+    pub fn new(stream: P, codec: C) -> Self {
         Self {
             stream,
             codec,
@@ -241,7 +245,7 @@ where
     }
 
     /// Consumes this wrapper and returns the underlying stream.
-    pub fn into_inner(self) -> AggregatedMessageStream {
+    pub fn into_inner(self) -> P {
         self.stream
     }
 
@@ -256,8 +260,9 @@ where
     }
 }
 
-impl<T, C> Stream for CodecMessageStream<T, C>
+impl<T, C, P> Stream for CodecMessageStream<T, C, P>
 where
+    P: Stream<Item = Result<AggregatedMessage, ProtocolError>> + Unpin,
     C: MessageCodec<T>,
 {
     type Item = Result<CodecMessage<T>, CodecStreamError<C::Error>>;
@@ -283,10 +288,16 @@ where
     }
 }
 
-impl MessageStream {
+impl<P> MessageStream<P>
+where
+    P: Stream<Item = Result<Bytes, PayloadError>> + Unpin,
+{
     /// Wraps this message stream with `codec`, aggregating continuation frames before decoding.
     #[must_use]
-    pub fn with_codec<T, C>(self, codec: C) -> CodecMessageStream<T, C>
+    pub fn with_codec<T, C>(
+        self,
+        codec: C,
+    ) -> CodecMessageStream<T, C, AggregatedMessageStream<Self>>
     where
         C: MessageCodec<T>,
     {
@@ -294,10 +305,13 @@ impl MessageStream {
     }
 }
 
-impl AggregatedMessageStream {
+impl<P> AggregatedMessageStream<P>
+where
+    P: Stream<Item = Result<Message, ProtocolError>> + Unpin,
+{
     /// Wraps this aggregated message stream with `codec`.
     #[must_use]
-    pub fn with_codec<T, C>(self, codec: C) -> CodecMessageStream<T, C>
+    pub fn with_codec<T, C>(self, codec: C) -> CodecMessageStream<T, C, Self>
     where
         C: MessageCodec<T>,
     {
