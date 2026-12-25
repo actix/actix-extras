@@ -2,6 +2,10 @@ use std::{
     fmt,
     future::poll_fn,
     pin::Pin,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     task::{Context, Poll},
 };
 
@@ -9,6 +13,8 @@ use actix_http::ws::{CloseReason, Item, Message};
 use actix_web::web::Bytes;
 use bytestring::ByteString;
 use futures_sink::Sink;
+use futures_util::task::AtomicWaker;
+use tokio_util::sync::PollSender;
 
 // RFC 6455: Control frames MUST have payload length <= 125 bytes.
 // Close payload is: 2-byte close code + optional UTF-8 reason, therefore the reason is <= 123 bytes.
@@ -18,27 +24,83 @@ const MAX_CLOSE_REASON_BYTES: usize = MAX_CONTROL_PAYLOAD_BYTES - 2;
 
 mod local;
 
-pub(crate) use self::local::LocalReceiver as SessionReceiver;
-use self::local::LocalSender;
+use self::local::{LocalReceiver, LocalSender};
 
 /// A handle for sending messages to the WebSocket client.
 ///
-/// A session and its clones stay on the connection's worker. They implement [`Sink<Message>`]
-/// and share a queue of up to 32 messages.
+/// A session and its clones stay on the connection's worker. Use [`SharedSession`] to send from
+/// other threads. Both session types implement [`Sink<Message>`] and buffer up to 32 messages.
 #[derive(Clone)]
-pub struct Session {
-    inner: LocalSender,
+pub struct Session<S = LocalSender> {
+    inner: S,
+}
+
+/// A session that can be cloned and sent to other threads.
+///
+/// Use [`handle_shared_session()`](crate::handle_shared_session) to obtain a shared session.
+pub type SharedSession = Session<SharedSender>;
+
+#[derive(Clone)]
+pub struct SharedSender {
+    inner: PollSender<Message>,
+    state: Arc<SharedState>,
+}
+
+#[derive(Default)]
+pub(crate) struct SharedState {
+    closed: AtomicBool,
+    receiver: AtomicWaker,
+}
+
+pub(crate) enum SessionReceiver {
+    Local(LocalReceiver),
+    Shared(tokio::sync::mpsc::Receiver<Message>, Arc<SharedState>),
 }
 
 impl SessionReceiver {
     pub(crate) fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<Option<Message>> {
-        futures_core::Stream::poll_next(Pin::new(self), cx)
+        match self {
+            Self::Local(rx) => futures_core::Stream::poll_next(Pin::new(rx), cx),
+            Self::Shared(rx, state) => {
+                if let Poll::Ready(item) = rx.poll_recv(cx) {
+                    return Poll::Ready(item);
+                }
+
+                // Sink::poll_close() must wake the body even if an idle clone owns a sender.
+                state.receiver.register(cx.waker());
+                if state.closed.load(Ordering::Acquire) {
+                    // A final message may have arrived between polling and observing the close.
+                    Poll::Ready(rx.try_recv().ok())
+                } else {
+                    Poll::Pending
+                }
+            }
+        }
+    }
+}
+
+impl Drop for SessionReceiver {
+    fn drop(&mut self) {
+        if let Self::Shared(_, state) = self {
+            state.receiver.take();
+        }
     }
 }
 
 pub(crate) fn local_channel() -> (Session, SessionReceiver) {
     let (inner, rx) = local::channel(32);
-    (Session { inner }, rx)
+    (Session { inner }, SessionReceiver::Local(rx))
+}
+
+pub(crate) fn shared_channel() -> (SharedSession, SessionReceiver) {
+    let (tx, rx) = tokio::sync::mpsc::channel(32);
+    let state = Arc::<SharedState>::default();
+    let inner = SharedSender {
+        inner: PollSender::new(tx),
+        state: state.clone(),
+    };
+
+    (Session { inner }, SessionReceiver::Shared(rx, state))
 }
 
 /// The error representing a closed websocket session
@@ -53,7 +115,7 @@ impl fmt::Display for Closed {
 
 impl std::error::Error for Closed {}
 
-impl Session {
+impl<S: Sink<Message, Error = Closed> + Unpin> Session<S> {
     async fn send_message(&mut self, msg: Message) -> Result<(), Closed> {
         poll_fn(|cx| Pin::new(&mut *self).poll_ready(cx)).await?;
         Pin::new(&mut *self).start_send(msg)
@@ -195,7 +257,7 @@ impl Session {
     }
 }
 
-impl Sink<Message> for Session {
+impl<S: Sink<Message, Error = Closed> + Unpin> Sink<Message> for Session<S> {
     type Error = Closed;
 
     fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Closed>> {
@@ -215,6 +277,37 @@ impl Sink<Message> for Session {
     }
 }
 
+impl Sink<Message> for SharedSender {
+    type Error = Closed;
+
+    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        if self.state.closed.load(Ordering::Acquire) {
+            return Poll::Ready(Err(Closed));
+        }
+
+        self.inner.poll_reserve(cx).map_err(|_| Closed)
+    }
+
+    fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<(), Closed> {
+        if self.state.closed.load(Ordering::Acquire) {
+            return Err(Closed);
+        }
+
+        self.inner.send_item(item).map_err(|_| Closed)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_close(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        self.state.closed.store(true, Ordering::Release);
+        self.state.receiver.wake();
+        self.inner.close();
+        Poll::Ready(Ok(()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{future::poll_fn, pin::Pin};
@@ -223,7 +316,7 @@ mod tests {
     use futures_sink::Sink;
     use futures_util::{FutureExt as _, SinkExt};
 
-    use super::local_channel;
+    use super::{local_channel, shared_channel};
 
     #[tokio::test]
     async fn local_clones_share_capacity_and_release_unused_reservations() {
@@ -309,7 +402,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_implements_sink() {
-        let (mut session, mut rx) = local_channel();
+        let (mut session, mut rx) = shared_channel();
 
         session
             .send(Message::Text("hello from sink".into()))
@@ -327,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn sink_close_closes_all_clones() {
-        let (mut session, mut rx) = local_channel();
+        let (mut session, mut rx) = shared_channel();
         let mut clone = session.clone();
 
         SinkExt::close(&mut session).await.unwrap();
@@ -337,7 +430,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_sends_close_frame_and_closes_all_clones() {
-        let (session, mut rx) = local_channel();
+        let (session, mut rx) = shared_channel();
         let mut clone = session.clone();
 
         session.close(None).await.unwrap();

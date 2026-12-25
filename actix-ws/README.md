@@ -62,6 +62,10 @@ async fn main() -> std::io::Result<()> {
 
 Use `WebSocket` or `handle()` to process messages on the connection's worker. The session and its clones stay on that worker. All clones share a queue of 32 outgoing messages.
 
+Use `handle_shared_session()` to send messages from other workers or threads. The incoming stream stays on the connection's worker. The shared session and its clones share a queue of 32 outgoing messages.
+
+See [the chat example](examples/chat.rs) for a room shared across workers.
+
 ## Typed Messages (Optional)
 
 Enable the `serde-json` feature to send/receive typed messages using `serde_json`.
@@ -74,7 +78,7 @@ cargo run -p actix-ws --features serde-json --example json
 
 ## WebSocket Sub-Protocols
 
-Use `handle_with_protocols()` when your server supports one or more `Sec-WebSocket-Protocol` values.
+Use `handle_with_protocols()` or `handle_shared_session_with_protocols()` when your server supports one or more `Sec-WebSocket-Protocol` values.
 
 ```rust
 let (response, session, msg_stream) = actix_ws::handle_with_protocols(

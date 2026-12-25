@@ -1,6 +1,5 @@
 use std::{
     io,
-    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -8,7 +7,7 @@ use std::{
 use actix_web::{
     middleware::Logger, web, web::Html, App, HttpRequest, HttpResponse, HttpServer, Responder,
 };
-use actix_ws::{AggregatedMessage, Session};
+use actix_ws::{AggregatedMessage, SharedSession};
 use bytestring::ByteString;
 use err_report::Report;
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
@@ -18,23 +17,23 @@ use tracing_subscriber::EnvFilter;
 
 #[derive(Clone)]
 struct Chat {
-    inner: Rc<Mutex<ChatInner>>,
+    inner: Arc<Mutex<ChatInner>>,
 }
 
 struct ChatInner {
-    sessions: Vec<Session>,
+    sessions: Vec<SharedSession>,
 }
 
 impl Chat {
     fn new() -> Self {
         Chat {
-            inner: Rc::new(Mutex::new(ChatInner {
+            inner: Arc::new(Mutex::new(ChatInner {
                 sessions: Vec::new(),
             })),
         }
     }
 
-    async fn insert(&self, session: Session) {
+    async fn insert(&self, session: SharedSession) {
         self.inner.lock().await.sessions.push(session);
     }
 
@@ -67,7 +66,7 @@ async fn ws(
     body: web::Payload,
     chat: web::Data<Chat>,
 ) -> Result<HttpResponse, actix_web::Error> {
-    let (response, mut session, stream) = actix_ws::handle(&req, body)?;
+    let (response, mut session, stream) = actix_ws::handle_shared_session(&req, body)?;
 
     // limit frames to 128 KiB and aggregate continuation frames
     let mut stream = stream.max_frame_size(128 * 1024).aggregate_continuations();
@@ -143,15 +142,15 @@ async fn main() -> io::Result<()> {
         )
         .init();
 
+    let chat = Chat::new();
+
     HttpServer::new(move || {
         App::new()
             .wrap(Logger::default())
-            .app_data(web::Data::new(Chat::new()))
+            .app_data(web::Data::new(chat.clone()))
             .route("/", web::get().to(index))
             .route("/ws", web::get().to(ws))
     })
-    // Keep all participants in one worker-local room.
-    .workers(1)
     .bind("127.0.0.1:8080")?
     .run()
     .await?;

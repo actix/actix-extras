@@ -15,10 +15,11 @@ use std::{
     task::{Context, Poll},
 };
 
-use actix_http::ws::{CloseReason, ProtocolError};
+use actix_http::ws::{CloseReason, Message, ProtocolError};
 use actix_web::web::Bytes;
 use bytestring::ByteString;
 use futures_core::Stream;
+use futures_sink::Sink;
 
 use crate::{AggregatedMessage, AggregatedMessageStream, Closed, MessageStream, Session};
 
@@ -136,18 +137,19 @@ where
 }
 
 /// A [`Session`] wrapper that can send typed messages using a codec.
-pub struct CodecSession<T, C> {
-    session: Session,
+pub struct CodecSession<T, C, S = Session> {
+    session: S,
     codec: C,
     _phantom: PhantomData<fn() -> T>,
 }
 
-impl<T, C> CodecSession<T, C>
+impl<T, C, S> CodecSession<T, C, Session<S>>
 where
+    S: Sink<Message, Error = Closed> + Unpin,
     C: MessageCodec<T>,
 {
     /// Constructs a new codec session wrapper.
-    pub fn new(session: Session, codec: C) -> Self {
+    pub fn new(session: Session<S>, codec: C) -> Self {
         Self {
             session,
             codec,
@@ -156,12 +158,12 @@ where
     }
 
     /// Returns a reference to the underlying session.
-    pub fn session(&self) -> &Session {
+    pub fn session(&self) -> &Session<S> {
         &self.session
     }
 
     /// Returns a mutable reference to the underlying session.
-    pub fn session_mut(&mut self) -> &mut Session {
+    pub fn session_mut(&mut self) -> &mut Session<S> {
         &mut self.session
     }
 
@@ -176,7 +178,7 @@ where
     }
 
     /// Consumes this wrapper and returns the underlying [`Session`].
-    pub fn into_inner(self) -> Session {
+    pub fn into_inner(self) -> Session<S> {
         self.session
     }
 
@@ -303,10 +305,10 @@ impl AggregatedMessageStream {
     }
 }
 
-impl Session {
+impl<S: Sink<Message, Error = Closed> + Unpin> Session<S> {
     /// Wraps this session with `codec` so it can send typed messages.
     #[must_use]
-    pub fn with_codec<T, C>(self, codec: C) -> CodecSession<T, C>
+    pub fn with_codec<T, C>(self, codec: C) -> CodecSession<T, C, Self>
     where
         C: MessageCodec<T>,
     {
@@ -321,7 +323,7 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::{CodecMessage, EncodedMessage};
-    use crate::{codec::CodecStreamError, session::local_channel, stream::tests::payload_pair};
+    use crate::{codec::CodecStreamError, session::shared_channel, stream::tests::payload_pair};
 
     #[derive(Debug, Serialize, Deserialize, PartialEq)]
     struct TestMsg {
@@ -330,7 +332,7 @@ mod tests {
 
     #[tokio::test]
     async fn json_session_encodes_text_frames_by_default() {
-        let (session, mut rx) = local_channel();
+        let (session, mut rx) = shared_channel();
 
         let mut session = session.with_codec::<TestMsg, _>(crate::codec::JsonCodec::default());
         session.send(&TestMsg { a: 123 }).await.unwrap();
@@ -346,7 +348,7 @@ mod tests {
 
     #[tokio::test]
     async fn json_session_can_encode_binary_frames() {
-        let (session, mut rx) = local_channel();
+        let (session, mut rx) = shared_channel();
 
         let mut session =
             session.with_codec::<TestMsg, _>(crate::codec::JsonCodec::default().binary());

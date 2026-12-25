@@ -424,6 +424,7 @@ dependencies = [
  "serde_json",
  "slab",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber 0.3.24",
 ]
