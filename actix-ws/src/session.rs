@@ -2,10 +2,6 @@ use std::{
     fmt,
     future::poll_fn,
     pin::Pin,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
     task::{Context, Poll},
 };
 
@@ -13,8 +9,6 @@ use actix_http::ws::{CloseReason, Item, Message};
 use actix_web::web::Bytes;
 use bytestring::ByteString;
 use futures_sink::Sink;
-use tokio::sync::mpsc::Sender;
-use tokio_util::sync::PollSender;
 
 // RFC 6455: Control frames MUST have payload length <= 125 bytes.
 // Close payload is: 2-byte close code + optional UTF-8 reason, therefore the reason is <= 123 bytes.
@@ -22,14 +16,29 @@ use tokio_util::sync::PollSender;
 const MAX_CONTROL_PAYLOAD_BYTES: usize = 125;
 const MAX_CLOSE_REASON_BYTES: usize = MAX_CONTROL_PAYLOAD_BYTES - 2;
 
-/// A handle into the websocket session.
+mod local;
+
+pub(crate) use self::local::LocalReceiver as SessionReceiver;
+use self::local::LocalSender;
+
+/// A handle for sending messages to the WebSocket client.
 ///
-/// This type can be used to send messages into the WebSocket.
-/// It also implements [`Sink<Message>`](futures_sink::Sink) for integration with sink-based APIs.
+/// A session and its clones stay on the connection's worker. They implement [`Sink<Message>`]
+/// and share a queue of up to 32 messages.
 #[derive(Clone)]
 pub struct Session {
-    inner: Option<PollSender<Message>>,
-    closed: Arc<AtomicBool>,
+    inner: LocalSender,
+}
+
+impl SessionReceiver {
+    pub(crate) fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<Option<Message>> {
+        futures_core::Stream::poll_next(Pin::new(self), cx)
+    }
+}
+
+pub(crate) fn local_channel() -> (Session, SessionReceiver) {
+    let (inner, rx) = local::channel(32);
+    (Session { inner }, rx)
 }
 
 /// The error representing a closed websocket session
@@ -45,36 +54,9 @@ impl fmt::Display for Closed {
 impl std::error::Error for Closed {}
 
 impl Session {
-    pub(super) fn new(inner: Sender<Message>) -> Self {
-        Session {
-            inner: Some(PollSender::new(inner)),
-            closed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    fn pre_check(&mut self) {
-        if self.closed.load(Ordering::Relaxed) {
-            self.inner.take();
-        }
-    }
-
-    async fn send_message_inner(&mut self, msg: Message) -> Result<(), Closed> {
-        if let Some(inner) = self.inner.as_mut() {
-            poll_fn(|cx| Pin::new(&mut *inner).poll_ready(cx))
-                .await
-                .map_err(|_| Closed)?;
-            Pin::new(&mut *inner).start_send(msg).map_err(|_| Closed)?;
-            poll_fn(|cx| Pin::new(&mut *inner).poll_flush(cx))
-                .await
-                .map_err(|_| Closed)
-        } else {
-            Err(Closed)
-        }
-    }
-
     async fn send_message(&mut self, msg: Message) -> Result<(), Closed> {
-        self.pre_check();
-        self.send_message_inner(msg).await
+        poll_fn(|cx| Pin::new(&mut *self).poll_ready(cx)).await?;
+        Pin::new(&mut *self).start_send(msg)
     }
 
     /// Sends text into the WebSocket.
@@ -194,8 +176,6 @@ impl Session {
     /// # }
     /// ```
     pub async fn close(mut self, reason: Option<CloseReason>) -> Result<(), Closed> {
-        self.pre_check();
-
         let mut reason = reason;
 
         if let Some(reason) = reason.as_mut() {
@@ -210,85 +190,133 @@ impl Session {
             }
         }
 
-        if self.inner.is_some() {
-            self.closed.store(true, Ordering::Relaxed);
-            self.send_message_inner(Message::Close(reason)).await
-        } else {
-            Err(Closed)
-        }
+        self.send_message(Message::Close(reason)).await?;
+        poll_fn(|cx| Pin::new(&mut self).poll_close(cx)).await
     }
 }
 
 impl Sink<Message> for Session {
     type Error = Closed;
 
-    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.pre_check();
-        if let Some(inner) = self.inner.as_mut() {
-            match Pin::new(inner).poll_ready(cx) {
-                Poll::Ready(Ok(())) => Poll::Ready(Ok(())),
-                Poll::Ready(Err(_)) => Poll::Ready(Err(Closed)),
-                Poll::Pending => Poll::Pending,
-            }
-        } else {
-            Poll::Ready(Err(Closed))
-        }
+    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        Pin::new(&mut self.inner).poll_ready(cx)
     }
 
-    fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
-        self.pre_check();
-        if let Some(inner) = self.inner.as_mut() {
-            Pin::new(inner).start_send(item).map_err(|_| Closed)
-        } else {
-            Err(Closed)
-        }
+    fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<(), Closed> {
+        Pin::new(&mut self.inner).start_send(item)
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.pre_check();
-        if let Some(inner) = self.inner.as_mut() {
-            match Pin::new(inner).poll_flush(cx) {
-                Poll::Ready(Ok(())) => Poll::Ready(Ok(())),
-                Poll::Ready(Err(_)) => Poll::Ready(Err(Closed)),
-                Poll::Pending => Poll::Pending,
-            }
-        } else {
-            Poll::Ready(Err(Closed))
-        }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
     }
 
-    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.closed.store(true, Ordering::Relaxed);
-        if let Some(inner) = self.inner.as_mut() {
-            match Pin::new(inner).poll_close(cx) {
-                Poll::Ready(Ok(())) => Poll::Ready(Ok(())),
-                Poll::Ready(Err(_)) => Poll::Ready(Err(Closed)),
-                Poll::Pending => Poll::Pending,
-            }
-        } else {
-            Poll::Ready(Ok(()))
-        }
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Closed>> {
+        Pin::new(&mut self.inner).poll_close(cx)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use actix_http::ws::Message;
-    use futures_util::SinkExt;
+    use std::{future::poll_fn, pin::Pin};
 
-    use super::Session;
+    use actix_http::ws::Message;
+    use futures_sink::Sink;
+    use futures_util::{FutureExt as _, SinkExt};
+
+    use super::local_channel;
+
+    #[tokio::test]
+    async fn local_clones_share_capacity_and_release_unused_reservations() {
+        let (mut session, mut rx) = local_channel();
+        let mut other = session.clone();
+
+        for i in 0..31 {
+            session.text(i.to_string()).await.unwrap();
+        }
+
+        poll_fn(|cx| Pin::new(&mut session).poll_ready(cx))
+            .await
+            .unwrap();
+        let mut send = std::pin::pin!(other.text("last"));
+        assert!(futures_util::poll!(&mut send).is_pending());
+
+        drop(session);
+        send.await.unwrap();
+
+        for i in 0..31 {
+            assert_eq!(
+                poll_fn(|cx| rx.poll_recv(cx)).await.unwrap(),
+                Message::Text(i.to_string().into())
+            );
+        }
+        assert_eq!(
+            poll_fn(|cx| rx.poll_recv(cx)).await.unwrap(),
+            Message::Text("last".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn local_sink_close_drains_with_idle_clone() {
+        let (mut session, mut rx) = local_channel();
+        let mut idle = session.clone();
+        session.send(Message::Ping("ping".into())).await.unwrap();
+
+        SinkExt::close(&mut session).await.unwrap();
+        assert_eq!(
+            poll_fn(|cx| rx.poll_recv(cx)).await.unwrap(),
+            Message::Ping("ping".into())
+        );
+        assert_eq!(poll_fn(|cx| rx.poll_recv(cx)).now_or_never(), Some(None));
+        assert!(idle.text("closed").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn dropping_local_receiver_wakes_blocked_senders() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        use futures_util::task::{waker, ArcWake};
+
+        #[derive(Default)]
+        struct Counter(AtomicUsize);
+
+        impl ArcWake for Counter {
+            fn wake_by_ref(counter: &Arc<Self>) {
+                counter.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let counter = Arc::<Counter>::default();
+        let waker = waker(counter.clone());
+        let mut cx = std::task::Context::from_waker(&waker);
+
+        let (mut session, rx) = local_channel();
+        for _ in 0..32 {
+            session.text("queued").await.unwrap();
+        }
+
+        let mut other = session.clone();
+        assert!(Pin::new(&mut session).poll_ready(&mut cx).is_pending());
+        assert!(Pin::new(&mut other).poll_ready(&mut cx).is_pending());
+
+        drop(rx);
+        assert_eq!(counter.0.load(Ordering::Relaxed), 2);
+        assert!(session.text("closed").await.is_err());
+        assert!(other.text("closed").await.is_err());
+    }
 
     #[tokio::test]
     async fn session_implements_sink() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-        let mut session = Session::new(tx);
+        let (mut session, mut rx) = local_channel();
 
         session
             .send(Message::Text("hello from sink".into()))
             .await
             .unwrap();
 
-        match rx.recv().await {
+        match poll_fn(|cx| rx.poll_recv(cx)).await {
             Some(Message::Text(msg)) => {
                 let text: &str = msg.as_ref();
                 assert_eq!(text, "hello from sink");
@@ -299,26 +327,23 @@ mod tests {
 
     #[tokio::test]
     async fn sink_close_closes_all_clones() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-        let mut session = Session::new(tx);
+        let (mut session, mut rx) = local_channel();
         let mut clone = session.clone();
 
         SinkExt::close(&mut session).await.unwrap();
+        assert_eq!(poll_fn(|cx| rx.poll_recv(cx)).now_or_never(), Some(None));
         assert!(clone.text("should fail").await.is_err());
-
-        assert!(rx.recv().await.is_none());
     }
 
     #[tokio::test]
     async fn close_sends_close_frame_and_closes_all_clones() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-        let session = Session::new(tx);
+        let (session, mut rx) = local_channel();
         let mut clone = session.clone();
 
         session.close(None).await.unwrap();
         assert!(clone.text("should fail").await.is_err());
 
-        match rx.recv().await {
+        match poll_fn(|cx| rx.poll_recv(cx)).await {
             Some(Message::Close(None)) => {}
             other => panic!("expected close frame, got: {other:?}"),
         }
