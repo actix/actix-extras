@@ -87,9 +87,13 @@ impl<S> CorsMiddleware<S> {
 
         if let Some(ref headers) = inner.allowed_headers_baked {
             res.insert_header((header::ACCESS_CONTROL_ALLOW_HEADERS, headers.clone()));
-        } else if let Some(headers) = req.headers().get(header::ACCESS_CONTROL_REQUEST_HEADERS) {
-            // all headers allowed, return
-            res.insert_header((header::ACCESS_CONTROL_ALLOW_HEADERS, headers.clone()));
+        } else {
+            for value in req
+                .headers()
+                .get_all(header::ACCESS_CONTROL_REQUEST_HEADERS)
+            {
+                res.append_header((header::ACCESS_CONTROL_ALLOW_HEADERS, value.clone()));
+            }
         }
 
         #[cfg(feature = "draft-private-network-access")]

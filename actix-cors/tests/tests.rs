@@ -16,6 +16,31 @@ fn val_as_str(val: &HeaderValue) -> &str {
     val.to_str().unwrap()
 }
 
+fn assert_cors_vary(headers: &header::HeaderMap, existing: &[&str]) {
+    let vary = headers
+        .get_all(header::VARY)
+        .flat_map(|value| val_as_str(value).split(','))
+        .map(str::trim)
+        .collect::<Vec<_>>();
+
+    let cors = [
+        "Origin",
+        "Access-Control-Request-Method",
+        "Access-Control-Request-Headers",
+        #[cfg(feature = "draft-private-network-access")]
+        "Access-Control-Request-Private-Network",
+    ];
+
+    for name in existing.iter().chain(&cors) {
+        assert!(
+            vary.iter().any(|field| field.eq_ignore_ascii_case(name)),
+            "missing {name} in Vary: {vary:?}"
+        );
+    }
+
+    assert_eq!(vary.len(), existing.len() + cors.len());
+}
+
 #[tokio::test(flavor = "local")]
 #[should_panic]
 async fn test_wildcard_origin() {
@@ -265,16 +290,7 @@ async fn test_response() {
             .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
             .map(HeaderValue::as_bytes)
     );
-    #[cfg(not(feature = "draft-private-network-access"))]
-    assert_eq!(
-        resp.headers().get(header::VARY).map(HeaderValue::as_bytes),
-        Some(&b"Origin, Access-Control-Request-Method, Access-Control-Request-Headers"[..]),
-    );
-    #[cfg(feature = "draft-private-network-access")]
-    assert_eq!(
-        resp.headers().get(header::VARY).map(HeaderValue::as_bytes),
-        Some(&b"Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network"[..]),
-    );
+    assert_cors_vary(resp.headers(), &[]);
 
     #[allow(clippy::needless_collect)]
     {
@@ -318,19 +334,7 @@ async fn test_response() {
         .method(Method::OPTIONS)
         .to_srv_request();
     let resp = test::call_service(&cors, req).await;
-    #[cfg(not(feature = "draft-private-network-access"))]
-    assert_eq!(
-        resp.headers()
-            .get(header::VARY)
-            .map(HeaderValue::as_bytes)
-            .unwrap(),
-        b"Accept, Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
-    );
-    #[cfg(feature = "draft-private-network-access")]
-    assert_eq!(
-        resp.headers().get(header::VARY).map(HeaderValue::as_bytes).unwrap(),
-        b"Accept, Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
-    );
+    assert_cors_vary(resp.headers(), &["Accept"]);
 
     let cors = Cors::default()
         .disable_vary_header()
@@ -505,6 +509,28 @@ async fn validate_origin_allows_all_origins() {
 }
 
 #[tokio::test(flavor = "local")]
+async fn preserves_multiple_vary_headers() {
+    let cors = Cors::permissive()
+        .new_transform(fn_service(|req: ServiceRequest| {
+            let res = HttpResponse::Ok()
+                .append_header((header::VARY, "Accept"))
+                .append_header((header::VARY, "Accept-Encoding"))
+                .finish();
+
+            ready(Ok(req.into_response(res)))
+        }))
+        .await
+        .unwrap();
+
+    let req = TestRequest::get()
+        .insert_header((header::ORIGIN, "https://www.example.com"))
+        .to_srv_request();
+    let resp = test::call_service(&cors, req).await;
+
+    assert_cors_vary(resp.headers(), &["Accept", "Accept-Encoding"]);
+}
+
+#[tokio::test(flavor = "local")]
 async fn vary_header_on_all_handled_responses() {
     let cors = Cors::permissive()
         .new_transform(test::ok_service())
@@ -642,13 +668,53 @@ async fn test_allow_any_origin_any_method_any_header() {
 
     let req = TestRequest::default()
         .insert_header((header::ACCESS_CONTROL_REQUEST_METHOD, "POST"))
-        .insert_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+        .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+        .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "x-one, x-two"))
         .insert_header((header::ORIGIN, "https://www.example.com"))
         .method(Method::OPTIONS)
         .to_srv_request();
 
     let resp = test::call_service(&cors, req).await;
     assert_eq!(resp.status(), StatusCode::OK);
+
+    let allowed = resp
+        .headers()
+        .get_all(header::ACCESS_CONTROL_ALLOW_HEADERS)
+        .flat_map(|value| val_as_str(value).split(','))
+        .map(str::trim)
+        .collect::<Vec<_>>();
+
+    assert_eq!(allowed, ["content-type", "x-one", "x-two"]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn preflight_validates_all_request_header_lines() {
+    let cors = Cors::default()
+        .allow_any_origin()
+        .allowed_methods([Method::POST])
+        .allowed_headers(["content-type", "x-one"])
+        .new_transform(test::ok_service())
+        .await
+        .unwrap();
+
+    for (second, expected) in [
+        ("X-One", StatusCode::OK),
+        ("x-one,\tContent-Type", StatusCode::OK),
+        ("x-one, x-two", StatusCode::BAD_REQUEST),
+        ("invalid name", StatusCode::BAD_REQUEST),
+        ("x-one, x-café", StatusCode::BAD_REQUEST),
+    ] {
+        let req = TestRequest::default()
+            .method(Method::OPTIONS)
+            .insert_header((header::ORIGIN, "https://www.example.com"))
+            .insert_header((header::ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+            .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+            .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, second))
+            .to_srv_request();
+
+        let resp = test::call_service(&cors, req).await;
+        assert_eq!(resp.status(), expected, "second field line: {second}");
+    }
 }
 
 #[tokio::test(flavor = "local")]

@@ -161,87 +161,48 @@ impl Inner {
     }
 
     pub(crate) fn validate_allowed_headers(&self, req: &RequestHead) -> Result<(), CorsError> {
-        // return early if all headers are allowed or get ref to allowed origins set
         #[allow(clippy::mutable_key_type)]
         let allowed_headers = match &self.allowed_headers {
             AllOrSome::All => return Ok(()),
             AllOrSome::Some(allowed_headers) => allowed_headers,
         };
 
-        // extract access control header as string
-        // header format should be comma separated header names
-        let request_headers = req
+        let mut all_allowed = true;
+
+        for value in req
             .headers()
-            .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
-            .map(|hdr| hdr.to_str());
+            .get_all(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        {
+            for name in value.as_bytes().split(|&byte| byte == b',') {
+                let name = HeaderName::from_bytes(name.trim_ascii())
+                    .map_err(|_| CorsError::BadRequestHeaders)?;
 
-        match request_headers {
-            // header list is valid string
-            Some(Ok(headers)) => {
-                // the set is ephemeral we take care not to mutate the
-                // inserted keys so this lint exception is acceptable
-                #[allow(clippy::mutable_key_type)]
-                let mut request_headers = HashSet::with_capacity(8);
-
-                // try to convert each header name in the comma-separated list
-                for hdr in headers.split(',') {
-                    match hdr.trim().try_into() {
-                        Ok(hdr) => request_headers.insert(hdr),
-                        Err(_) => return Err(CorsError::BadRequestHeaders),
-                    };
-                }
-
-                // header list must contain 1 or more header name
-                if request_headers.is_empty() {
-                    return Err(CorsError::BadRequestHeaders);
-                }
-
-                // request header list must be a subset of allowed headers
-                if !request_headers.is_subset(allowed_headers) {
-                    return Err(CorsError::HeadersNotAllowed);
-                }
-
-                Ok(())
+                // Check the full list for malformed names before reporting a policy error.
+                all_allowed &= allowed_headers.contains(&name);
             }
-
-            // header list is not a string
-            Some(Err(_)) => Err(CorsError::BadRequestHeaders),
-
-            // header list missing
-            None => Ok(()),
         }
+
+        if !all_allowed {
+            return Err(CorsError::HeadersNotAllowed);
+        }
+
+        Ok(())
     }
 }
 
-/// Add CORS related request headers to response's Vary header.
+/// Append a separate `Vary` header for CORS to preserve all existing values.
 ///
 /// See <https://fetch.spec.whatwg.org/#cors-protocol-and-http-caches>.
 pub(crate) fn add_vary_header(headers: &mut HeaderMap) {
-    let value = match headers.get(header::VARY) {
-        Some(hdr) => {
-            let mut val: Vec<u8> = Vec::with_capacity(hdr.len() + 71);
-            val.extend(hdr.as_bytes());
-            val.extend(b", Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
+    #[cfg(not(feature = "draft-private-network-access"))]
+    const CORS_VARY: &str = "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
 
-            #[cfg(feature = "draft-private-network-access")]
-            val.extend(b", Access-Control-Request-Private-Network");
+    #[cfg(feature = "draft-private-network-access")]
+    const CORS_VARY: &str =
+        "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, \
+         Access-Control-Request-Private-Network";
 
-            val.try_into().unwrap()
-        }
-
-        #[cfg(feature = "draft-private-network-access")]
-        None => HeaderValue::from_static(
-            "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, \
-            Access-Control-Request-Private-Network",
-        ),
-
-        #[cfg(not(feature = "draft-private-network-access"))]
-        None => HeaderValue::from_static(
-            "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
-        ),
-    };
-
-    headers.insert(header::VARY, value);
+    headers.append(header::VARY, HeaderValue::from_static(CORS_VARY));
 }
 
 #[cfg(test)]
