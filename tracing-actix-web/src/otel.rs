@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use actix_web::dev::ServiceRequest;
 use opentelemetry::propagation::Extractor;
 #[cfg(feature = "opentelemetry_0_13")]
@@ -87,17 +89,65 @@ use tracing_opentelemetry_0_34_pkg as tracing_opentelemetry;
 
 pub(crate) struct RequestHeaderCarrier<'a> {
     headers: &'a actix_web::http::header::HeaderMap,
+    tracestate: OnceCell<Option<String>>,
+    baggage: OnceCell<Option<String>>,
 }
 
 impl<'a> RequestHeaderCarrier<'a> {
     pub(crate) fn new(headers: &'a actix_web::http::header::HeaderMap) -> Self {
-        RequestHeaderCarrier { headers }
+        Self {
+            headers,
+            tracestate: OnceCell::new(),
+            baggage: OnceCell::new(),
+        }
     }
 }
 
 impl Extractor for RequestHeaderCarrier<'_> {
     fn get(&self, key: &str) -> Option<&str> {
-        self.headers.get(key).and_then(|v| v.to_str().ok())
+        let mut values = self.headers.get_all(key);
+        let first = values.next()?.to_str().ok()?;
+
+        if values.len() == 0 {
+            return Some(first);
+        }
+
+        // The Rust SDK reads these W3C lists through get(), even when get_all() is available.
+        let combined = if key.eq_ignore_ascii_case("tracestate") {
+            &self.tracestate
+        } else if key.eq_ignore_ascii_case("baggage") {
+            &self.baggage
+        } else {
+            return Some(first);
+        };
+
+        combined
+            .get_or_init(|| {
+                let mut list = first.to_owned();
+
+                for value in values {
+                    list.push(',');
+                    list.push_str(value.to_str().ok()?);
+                }
+
+                Some(list)
+            })
+            .as_deref()
+    }
+
+    #[cfg(any(
+        feature = "opentelemetry_0_31",
+        feature = "opentelemetry_0_32",
+        feature = "opentelemetry_0_33",
+    ))]
+    fn get_all(&self, key: &str) -> Option<Vec<&str>> {
+        let values = self.headers.get_all(key);
+
+        if values.len() == 0 {
+            return None;
+        }
+
+        values.map(|value| value.to_str().ok()).collect()
     }
 
     fn keys(&self) -> Vec<&str> {
@@ -233,4 +283,47 @@ pub(crate) fn set_otel_parent(req: &ServiceRequest, span: &tracing::Span) {
     };
 
     span.record("trace_id", tracing::field::display(trace_id));
+}
+
+#[cfg(test)]
+mod tests {
+    use actix_web::test::TestRequest;
+
+    use super::*;
+
+    #[test]
+    fn combines_w3c_lists_in_request_order() {
+        let req = TestRequest::get()
+            .append_header(("tracestate", "one=1,two=2"))
+            .append_header(("TraceState", "three=3"))
+            .append_header(("baggage", "user=alice"))
+            .append_header(("Baggage", "region=eu;flag"))
+            .append_header(("traceparent", "first"))
+            .append_header(("traceparent", "second"))
+            .to_srv_request();
+
+        let carrier = RequestHeaderCarrier::new(req.headers());
+
+        assert_eq!(carrier.get("TraceState"), Some("one=1,two=2,three=3"));
+        assert_eq!(carrier.get("baggage"), Some("user=alice,region=eu;flag"));
+        assert_eq!(carrier.get("traceparent"), Some("first"));
+    }
+
+    #[cfg(any(
+        feature = "opentelemetry_0_31",
+        feature = "opentelemetry_0_32",
+        feature = "opentelemetry_0_33",
+    ))]
+    #[test]
+    fn get_all_returns_each_field_line() {
+        let req = TestRequest::get()
+            .append_header(("x-context", "one"))
+            .append_header(("X-Context", "two"))
+            .to_srv_request();
+
+        let carrier = RequestHeaderCarrier::new(req.headers());
+
+        assert_eq!(carrier.get_all("X-Context"), Some(vec!["one", "two"]));
+        assert_eq!(carrier.get_all("missing"), None);
+    }
 }
