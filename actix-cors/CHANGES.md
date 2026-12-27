@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Append a separate `Vary` header to preserve all existing `Vary` values.
+
 ## 0.7.4
 
 - Deprecate `Cors::allow_private_network_access()` and the `draft-private-network-access` feature. Both will be removed in the next breaking release.

@@ -213,35 +213,19 @@ impl Inner {
     }
 }
 
-/// Add CORS related request headers to response's Vary header.
+/// Append a separate `Vary` header for CORS to preserve all existing values.
 ///
 /// See <https://fetch.spec.whatwg.org/#cors-protocol-and-http-caches>.
 pub(crate) fn add_vary_header(headers: &mut HeaderMap) {
-    let value = match headers.get(header::VARY) {
-        Some(hdr) => {
-            let mut val: Vec<u8> = Vec::with_capacity(hdr.len() + 71);
-            val.extend(hdr.as_bytes());
-            val.extend(b", Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
+    #[cfg(not(feature = "draft-private-network-access"))]
+    const CORS_VARY: &str = "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
 
-            #[cfg(feature = "draft-private-network-access")]
-            val.extend(b", Access-Control-Request-Private-Network");
+    #[cfg(feature = "draft-private-network-access")]
+    const CORS_VARY: &str =
+        "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, \
+         Access-Control-Request-Private-Network";
 
-            val.try_into().unwrap()
-        }
-
-        #[cfg(feature = "draft-private-network-access")]
-        None => HeaderValue::from_static(
-            "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, \
-            Access-Control-Request-Private-Network",
-        ),
-
-        #[cfg(not(feature = "draft-private-network-access"))]
-        None => HeaderValue::from_static(
-            "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
-        ),
-    };
-
-    headers.insert(header::VARY, value);
+    headers.append(header::VARY, HeaderValue::from_static(CORS_VARY));
 }
 
 #[cfg(test)]
