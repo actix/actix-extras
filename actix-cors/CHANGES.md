@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.5
+
 - Append a separate `Vary` header to preserve all existing `Vary` values.
 - Process all `Access-Control-Request-Headers` field lines when validating or echoing preflight headers.
 
