@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve repeated `tracestate` and `baggage` headers during OpenTelemetry context extraction.
+- Provide all values to OpenTelemetry propagators that call `Extractor::get_all()` (0.31 and later).
 - Add an `error` field to events emitted by the `emit_event_on_error` feature.
 
 ## 0.7.26
