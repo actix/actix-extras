@@ -668,13 +668,51 @@ async fn test_allow_any_origin_any_method_any_header() {
 
     let req = TestRequest::default()
         .insert_header((header::ACCESS_CONTROL_REQUEST_METHOD, "POST"))
-        .insert_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+        .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+        .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "x-one, x-two"))
         .insert_header((header::ORIGIN, "https://www.example.com"))
         .method(Method::OPTIONS)
         .to_srv_request();
 
     let resp = test::call_service(&cors, req).await;
     assert_eq!(resp.status(), StatusCode::OK);
+
+    let allowed = resp
+        .headers()
+        .get_all(header::ACCESS_CONTROL_ALLOW_HEADERS)
+        .flat_map(|value| val_as_str(value).split(','))
+        .map(str::trim)
+        .collect::<Vec<_>>();
+
+    assert_eq!(allowed, ["content-type", "x-one", "x-two"]);
+}
+
+#[tokio::test(flavor = "local")]
+async fn preflight_validates_all_request_header_lines() {
+    let cors = Cors::default()
+        .allow_any_origin()
+        .allowed_methods([Method::POST])
+        .allowed_headers(["content-type", "x-one"])
+        .new_transform(test::ok_service())
+        .await
+        .unwrap();
+
+    for (second, expected) in [
+        ("X-One", StatusCode::OK),
+        ("x-one, x-two", StatusCode::BAD_REQUEST),
+        ("invalid name", StatusCode::BAD_REQUEST),
+    ] {
+        let req = TestRequest::default()
+            .method(Method::OPTIONS)
+            .insert_header((header::ORIGIN, "https://www.example.com"))
+            .insert_header((header::ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+            .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+            .append_header((header::ACCESS_CONTROL_REQUEST_HEADERS, second))
+            .to_srv_request();
+
+        let resp = test::call_service(&cors, req).await;
+        assert_eq!(resp.status(), expected, "second field line: {second}");
+    }
 }
 
 #[tokio::test(flavor = "local")]

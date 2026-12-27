@@ -161,55 +161,34 @@ impl Inner {
     }
 
     pub(crate) fn validate_allowed_headers(&self, req: &RequestHead) -> Result<(), CorsError> {
-        // return early if all headers are allowed or get ref to allowed origins set
         #[allow(clippy::mutable_key_type)]
         let allowed_headers = match &self.allowed_headers {
             AllOrSome::All => return Ok(()),
             AllOrSome::Some(allowed_headers) => allowed_headers,
         };
 
-        // extract access control header as string
-        // header format should be comma separated header names
-        let request_headers = req
+        let mut all_allowed = true;
+
+        for value in req
             .headers()
-            .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
-            .map(|hdr| hdr.to_str());
+            .get_all(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        {
+            let value = value.to_str().map_err(|_| CorsError::BadRequestHeaders)?;
 
-        match request_headers {
-            // header list is valid string
-            Some(Ok(headers)) => {
-                // the set is ephemeral we take care not to mutate the
-                // inserted keys so this lint exception is acceptable
-                #[allow(clippy::mutable_key_type)]
-                let mut request_headers = HashSet::with_capacity(8);
+            for name in value.split(',') {
+                let name =
+                    HeaderName::try_from(name.trim()).map_err(|_| CorsError::BadRequestHeaders)?;
 
-                // try to convert each header name in the comma-separated list
-                for hdr in headers.split(',') {
-                    match hdr.trim().try_into() {
-                        Ok(hdr) => request_headers.insert(hdr),
-                        Err(_) => return Err(CorsError::BadRequestHeaders),
-                    };
-                }
-
-                // header list must contain 1 or more header name
-                if request_headers.is_empty() {
-                    return Err(CorsError::BadRequestHeaders);
-                }
-
-                // request header list must be a subset of allowed headers
-                if !request_headers.is_subset(allowed_headers) {
-                    return Err(CorsError::HeadersNotAllowed);
-                }
-
-                Ok(())
+                // Check the full list for malformed names before reporting a policy error.
+                all_allowed &= allowed_headers.contains(&name);
             }
-
-            // header list is not a string
-            Some(Err(_)) => Err(CorsError::BadRequestHeaders),
-
-            // header list missing
-            None => Ok(()),
         }
+
+        if !all_allowed {
+            return Err(CorsError::HeadersNotAllowed);
+        }
+
+        Ok(())
     }
 }
 
