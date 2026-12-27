@@ -699,8 +699,10 @@ async fn preflight_validates_all_request_header_lines() {
 
     for (second, expected) in [
         ("X-One", StatusCode::OK),
+        ("x-one,\tContent-Type", StatusCode::OK),
         ("x-one, x-two", StatusCode::BAD_REQUEST),
         ("invalid name", StatusCode::BAD_REQUEST),
+        ("x-one, x-café", StatusCode::BAD_REQUEST),
     ] {
         let req = TestRequest::default()
             .method(Method::OPTIONS)

@@ -173,11 +173,9 @@ impl Inner {
             .headers()
             .get_all(header::ACCESS_CONTROL_REQUEST_HEADERS)
         {
-            let value = value.to_str().map_err(|_| CorsError::BadRequestHeaders)?;
-
-            for name in value.split(',') {
-                let name =
-                    HeaderName::try_from(name.trim()).map_err(|_| CorsError::BadRequestHeaders)?;
+            for name in value.as_bytes().split(|&byte| byte == b',') {
+                let name = HeaderName::from_bytes(name.trim_ascii())
+                    .map_err(|_| CorsError::BadRequestHeaders)?;
 
                 // Check the full list for malformed names before reporting a policy error.
                 all_allowed &= allowed_headers.contains(&name);
