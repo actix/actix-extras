@@ -25,7 +25,7 @@ We refer to the cookie used for sessions as a **session cookie**. Its content is
 
 `actix-session` provides an easy-to-use framework to manage sessions in applications built on top of Actix Web. [`SessionMiddleware`] is the middleware underpinning the functionality provided by `actix-session`; it takes care of all the session cookie handling and instructs the **storage backend** to create/delete/update the session state based on the operations performed against the active [`Session`].
 
-`actix-session` can store session state in a cookie, in memory, or in Redis. You can also implement the [`SessionStore`] trait to use a custom storage backend.
+`actix-session` can store session state in a cookie, in memory, in Redis, or in Amazon DynamoDB. You can also implement the [`SessionStore`] trait to use a custom storage backend.
 
 Further reading on sessions:
 
@@ -124,13 +124,23 @@ By default, `actix-session` does not provide any storage backend to retrieve and
   cargo add actix-session --features=redis-session-rustls
   ```
 
+- an Amazon DynamoDB-based backend via the [`aws-sdk-dynamodb`] crate, [`DynamoDbSessionStore`], using the `dynamodb` feature flag.
+
+  ```console
+  cargo add actix-session --features=dynamodb
+  cargo add aws-config
+  cargo add aws-sdk-dynamodb --no-default-features
+  ```
+
 You can implement your own session storage backend using the [`SessionStore`] trait.
 
 [`SessionStore`]: storage::SessionStore
 [`CookieSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.CookieSessionStore.html
 [`MemorySessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.MemorySessionStore.html
 [`RedisSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.RedisSessionStore.html
+[`DynamoDbSessionStore`]: https://docs.rs/actix-session/latest/actix_session/storage/struct.DynamoDbSessionStore.html
 [`redis`]: https://docs.rs/redis
+[`aws-sdk-dynamodb`]: https://docs.rs/aws-sdk-dynamodb
 
 <!-- cargo-rdme end -->
 

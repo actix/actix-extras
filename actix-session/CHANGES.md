@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `storage::DynamoDbSessionStore` behind the `dynamodb` crate feature (disabled by default) for sessions stored in Amazon DynamoDB.
+
 ## 0.12.2
 
 - Add `storage::MemorySessionStore` behind the `memory-session` crate feature (disabled by default) for bounded, process-local sessions.
