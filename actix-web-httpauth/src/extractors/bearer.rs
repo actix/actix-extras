@@ -14,7 +14,10 @@ use crate::headers::{authorization, www_authenticate::bearer};
 
 /// [`BearerAuth`] extractor configuration.
 #[derive(Debug, Clone, Default)]
-pub struct Config(bearer::Bearer);
+pub struct Config {
+    pub(crate) bearer: bearer::Bearer,
+    pub(crate) error: Option<Error>,
+}
 
 impl Config {
     /// Set challenge `scope` attribute.
@@ -23,7 +26,7 @@ impl Config {
     /// scope values indicating the required scope of the access token for
     /// accessing the requested resource.
     pub fn scope<T: Into<Cow<'static, str>>>(mut self, value: T) -> Config {
-        self.0.scope = Some(value.into());
+        self.bearer.scope = Some(value.into());
         self
     }
 
@@ -32,14 +35,20 @@ impl Config {
     /// The "realm" attribute indicates the scope of protection in the manner
     /// described in HTTP/1.1 [RFC 2617](https://www.rfc-editor.org/info/rfc2617/#section-1.2).
     pub fn realm<T: Into<Cow<'static, str>>>(mut self, value: T) -> Config {
-        self.0.realm = Some(value.into());
+        self.bearer.realm = Some(value.into());
+        self
+    }
+
+    /// Set custom error for authentication failure.
+    pub fn error(mut self, error: Error) -> Config {
+        self.error = Some(error);
         self
     }
 }
 
 impl AsRef<bearer::Bearer> for Config {
     fn as_ref(&self) -> &bearer::Bearer {
-        &self.0
+        &self.bearer
     }
 }
 
@@ -47,7 +56,7 @@ impl AuthExtractorConfig for Config {
     type Inner = bearer::Bearer;
 
     fn into_inner(self) -> Self::Inner {
-        self.0
+        self.bearer
     }
 }
 
@@ -102,12 +111,18 @@ impl FromRequest for BearerAuth {
             authorization::Authorization::<authorization::Bearer>::parse(req)
                 .map(|auth| BearerAuth(auth.into_scheme()))
                 .map_err(|_| {
-                    let bearer = req
-                        .app_data::<Config>()
-                        .map(|config| config.0.clone())
+                    let config = req.app_data::<Config>();
+                    let bearer = config
+                        .map(|c| c.bearer.clone())
                         .unwrap_or_default();
 
-                    AuthenticationError::new(bearer)
+                    let mut err = AuthenticationError::new(bearer);
+
+                    if let Some(error) = config.and_then(|c| c.error.clone()) {
+                        err = err.with_error(error);
+                    }
+
+                    err
                 }),
         )
     }
