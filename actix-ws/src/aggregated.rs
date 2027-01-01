@@ -12,7 +12,7 @@ use actix_web::web::{Bytes, BytesMut};
 use bytestring::ByteString;
 use futures_core::Stream;
 
-use crate::MessageStream;
+use crate::{MessageStream, SharedMessageStream};
 
 pub(crate) enum ContinuationKind {
     Text,
@@ -52,8 +52,8 @@ pub enum AggregatedMessage {
 ///   For the message limit, the stream reports the error once and discards the remaining fragments.
 /// - A payload read failure yields [`ProtocolError::Io`] wrapping the original
 ///   [`PayloadError`](actix_web::error::PayloadError).
-pub struct AggregatedMessageStream {
-    stream: MessageStream,
+pub struct AggregatedMessageStream<S = MessageStream> {
+    stream: S,
     current_size: usize,
     max_size: usize,
     continuations: Vec<Bytes>,
@@ -61,9 +61,30 @@ pub struct AggregatedMessageStream {
     overflowed: bool,
 }
 
+/// A stream of complete WebSocket messages that can move to another thread.
+pub type SharedAggregatedMessageStream = AggregatedMessageStream<SharedMessageStream>;
+
 impl AggregatedMessageStream {
+    /// Like [`MessageStream::into_send_stream()`], preserving any partially aggregated message.
     #[must_use]
-    pub(crate) fn new(stream: MessageStream) -> Self {
+    pub fn into_send_stream(self, capacity: usize) -> SharedAggregatedMessageStream {
+        AggregatedMessageStream {
+            stream: self.stream.into_send_stream(capacity),
+            current_size: self.current_size,
+            max_size: self.max_size,
+            continuations: self.continuations,
+            continuation_kind: self.continuation_kind,
+            overflowed: self.overflowed,
+        }
+    }
+}
+
+impl<S> AggregatedMessageStream<S>
+where
+    S: Stream<Item = Result<Message, ProtocolError>> + Unpin,
+{
+    #[must_use]
+    pub(crate) fn new(stream: S) -> Self {
         AggregatedMessageStream {
             stream,
             current_size: 0,
@@ -113,7 +134,10 @@ impl AggregatedMessageStream {
     }
 }
 
-impl Stream for AggregatedMessageStream {
+impl<S> Stream for AggregatedMessageStream<S>
+where
+    S: Stream<Item = Result<Message, ProtocolError>> + Unpin,
+{
     type Item = Result<AggregatedMessage, ProtocolError>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {

@@ -8,6 +8,7 @@ use std::{
 
 use actix_codec::{Decoder, Encoder};
 use actix_http::{
+    error::PayloadError,
     ws::{Codec, Frame, Message, ProtocolError},
     Payload,
 };
@@ -17,7 +18,7 @@ use actix_web::{
 };
 use bytestring::ByteString;
 use futures_core::stream::Stream;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc::Receiver, oneshot};
 
 use crate::{session::SessionReceiver, AggregatedMessageStream};
 
@@ -53,9 +54,25 @@ impl StreamingBody {
     }
 }
 
+/// A frame stream that can move to another thread.
+///
+/// The connection worker forwards payload chunks through a bounded channel. The task that polls
+/// this stream decodes the frames.
+pub type SharedMessageStream = MessageStream<SharedPayload>;
+
+pub struct SharedPayload(Receiver<Result<Bytes, PayloadError>>);
+
+impl Stream for SharedPayload {
+    type Item = Result<Bytes, PayloadError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
 /// Stream of messages from a WebSocket client.
-pub struct MessageStream {
-    payload: Payload,
+pub struct MessageStream<P = Payload> {
+    payload: P,
     connection_closed: Option<oneshot::Receiver<()>>,
 
     messages: VecDeque<Message>,
@@ -84,6 +101,73 @@ impl MessageStream {
         self
     }
 
+    /// Moves frame decoding to the caller and forwards payload chunks from the connection worker.
+    ///
+    /// The worker stops reading when the channel holds `capacity` chunks. Dropping the returned
+    /// stream stops the forwarding task, including when the connection is idle.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a local task runtime or if `capacity` is zero or exceeds Tokio's channel limit.
+    #[must_use]
+    pub fn into_send_stream(self, capacity: usize) -> SharedMessageStream {
+        let Self {
+            mut payload,
+            connection_closed,
+            messages,
+            buf,
+            codec,
+            closing,
+        } = self;
+        let (tx, rx) = tokio::sync::mpsc::channel(capacity);
+
+        actix_web::rt::spawn(async move {
+            if closing {
+                return;
+            }
+
+            let forward = async {
+                while let Ok(slot) = tx.reserve().await {
+                    match poll_fn(|cx| Pin::new(&mut payload).poll_next(cx)).await {
+                        Some(Ok(bytes)) => slot.send(Ok(bytes)),
+                        Some(Err(err)) => {
+                            slot.send(Err(err));
+                            break;
+                        }
+                        None => break,
+                    }
+                }
+            };
+
+            // Stop even when the payload is idle or the channel is full. Drain available
+            // input first, as the local stream does on disconnect.
+            tokio::select! {
+                biased;
+                _ = tx.closed() => {}
+                _ = forward => {}
+                _ = async {
+                    if let Some(rx) = connection_closed {
+                        let _ = rx.await;
+                    }
+                }, if connection_closed.is_some() => {}
+            }
+        });
+
+        MessageStream {
+            payload: SharedPayload(rx),
+            connection_closed: None,
+            messages,
+            buf,
+            codec,
+            closing,
+        }
+    }
+}
+
+impl<P> MessageStream<P>
+where
+    P: Stream<Item = Result<Bytes, PayloadError>> + Unpin,
+{
     /// Sets the maximum permitted size for received WebSocket frames, in bytes.
     ///
     /// The default limit is 1 MiB.
@@ -110,7 +194,7 @@ impl MessageStream {
     /// By default, the stream returns an error if a fragmented message exceeds 2 MiB. Use
     /// [`AggregatedMessageStream::max_continuation_size()`] to change this limit.
     #[must_use]
-    pub fn aggregate_continuations(self) -> AggregatedMessageStream {
+    pub fn aggregate_continuations(self) -> AggregatedMessageStream<Self> {
         AggregatedMessageStream::new(self)
     }
 
@@ -207,7 +291,10 @@ impl Drop for StreamingBody {
     }
 }
 
-impl Stream for MessageStream {
+impl<P> Stream for MessageStream<P>
+where
+    P: Stream<Item = Result<Bytes, PayloadError>> + Unpin,
+{
     type Item = Result<Message, ProtocolError>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -352,6 +439,99 @@ pub(crate) mod tests {
                 payload: Box::pin(PayloadReceiver { rx }),
             },
         )
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn shared_stream_applies_backpressure_and_stops_when_dropped() {
+        let (mut tx, rx) = payload_pair(2);
+        let stream = MessageStream::new(rx).into_send_stream(1);
+        tx.send(Message::Text("first".into())).await;
+        tx.send(Message::Text("second".into())).await;
+        drop(tx.tx.reserve().await.unwrap());
+
+        // Only one chunk can leave the input queue before the application starts reading.
+        assert_eq!(tx.tx.capacity(), 1);
+        drop(stream);
+        tx.tx.closed().await;
+
+        let (tx, rx) = payload_pair(1);
+        let stream = MessageStream::new(rx).into_send_stream(1);
+        tokio::task::yield_now().await;
+        drop(stream);
+        tx.tx.closed().await;
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn disconnect_stops_forwarding_even_when_full() {
+        let (mut tx, rx) = payload_pair(2);
+        let (closed, signal) = oneshot::channel();
+        let mut stream = MessageStream::new(rx)
+            .with_connection_close_signal(signal)
+            .into_send_stream(1);
+
+        tx.send(Message::Text("first".into())).await;
+        tx.send(Message::Text("second".into())).await;
+        drop(tx.tx.reserve().await.unwrap());
+        assert_eq!(tx.tx.capacity(), 1);
+
+        closed.send(()).unwrap();
+        tx.tx.closed().await;
+        assert_eq!(
+            stream.recv().await.unwrap().unwrap(),
+            Message::Text("first".into())
+        );
+        assert!(stream.recv().await.is_none());
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn shared_stream_preserves_limits_and_disconnects() {
+        fn assert_send<T: Send>(_: &T) {}
+
+        let (mut tx, rx) = payload_pair(1);
+        let (closed, signal) = oneshot::channel();
+        let mut stream = MessageStream::new(rx)
+            .with_connection_close_signal(signal)
+            .into_send_stream(1)
+            .max_frame_size(3);
+        assert_send(&stream);
+
+        tx.send(Message::Text("four".into())).await;
+        assert!(matches!(
+            stream.recv().await,
+            Some(Err(ProtocolError::Overflow))
+        ));
+
+        // The payload is still open, but the response body has gone away.
+        closed.send(()).unwrap();
+        assert!(stream.recv().await.is_none());
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn transfer_preserves_partial_message_and_queued_frames() {
+        use actix_http::ws::Item;
+        use futures_util::FutureExt as _;
+
+        let (mut tx, rx) = payload_pair(2);
+        let mut stream = MessageStream::new(rx).aggregate_continuations();
+        tx.send(Message::Continuation(Item::FirstText("hi".into())))
+            .await;
+        assert!(stream.recv().now_or_never().is_none());
+
+        tx.send_many(vec![
+            Message::Ping("p".into()),
+            Message::Continuation(Item::Last("!".into())),
+        ])
+        .await;
+        assert_eq!(
+            stream.recv().await.unwrap().unwrap(),
+            crate::AggregatedMessage::Ping("p".into())
+        );
+
+        let mut stream = stream.into_send_stream(1);
+        assert_eq!(
+            stream.recv().await.unwrap().unwrap(),
+            crate::AggregatedMessage::Text("hi!".into())
+        );
     }
 
     #[tokio::test]

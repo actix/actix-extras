@@ -2,7 +2,8 @@
 //!
 //! Use the [`WebSocket`] extractor to accept a connection. Return its response from the handler
 //! and spawn a task to handle messages on the same worker. Use [`handle_shared_session()`] to send
-//! messages from other threads.
+//! messages from other threads. To move both the session and the incoming stream to another thread,
+//! use [`SharedWebSocket`] or [`handle_shared()`].
 //!
 //! # Examples
 //!
@@ -91,16 +92,16 @@ mod session;
 mod stream;
 
 pub use self::{
-    aggregated::{AggregatedMessage, AggregatedMessageStream},
-    extract::WebSocket,
+    aggregated::{AggregatedMessage, AggregatedMessageStream, SharedAggregatedMessageStream},
+    extract::{SharedWebSocket, WebSocket},
     session::{Closed, Session, SharedSession},
-    stream::{MessageStream, StreamingBody},
+    stream::{MessageStream, SharedMessageStream, StreamingBody},
 };
 
 /// Accepts a WebSocket connection on the current worker.
 ///
-/// Use [`handle_with_protocols()`] to negotiate subprotocols or [`handle_shared_session()`] to send
-/// messages from other threads.
+/// Use [`handle_with_protocols()`] to negotiate subprotocols or [`handle_shared()`] to move the
+/// session and stream to another thread.
 ///
 /// ```no_run
 /// use std::io;
@@ -181,6 +182,36 @@ pub fn handle_shared_session_with_protocols(
     protocols: &[&str],
 ) -> Result<(HttpResponse, SharedSession, MessageStream), actix_web::Error> {
     handle_payload(req, body.into_inner(), protocols, session::shared_channel)
+}
+
+/// Accepts a WebSocket connection with a session and frame stream that can move to another thread.
+///
+/// Keep the response on the worker. See [`SharedWebSocket`] for an example and runtime requirements.
+pub fn handle_shared(
+    req: &HttpRequest,
+    body: web::Payload,
+) -> Result<(HttpResponse, SharedSession, SharedMessageStream), actix_web::Error> {
+    handle_shared_with_protocols(req, body, &[])
+}
+
+/// Like [`handle_shared()`], with the subprotocol negotiation of [`handle_with_protocols()`].
+pub fn handle_shared_with_protocols(
+    req: &HttpRequest,
+    body: web::Payload,
+    protocols: &[&str],
+) -> Result<(HttpResponse, SharedSession, SharedMessageStream), actix_web::Error> {
+    handle_shared_payload(req, body.into_inner(), protocols)
+}
+
+fn handle_shared_payload(
+    req: &HttpRequest,
+    body: actix_web::dev::Payload,
+    protocols: &[&str],
+) -> Result<(HttpResponse, SharedSession, SharedMessageStream), actix_web::Error> {
+    let (response, session, stream) =
+        handle_payload(req, body, protocols, session::shared_channel)?;
+
+    Ok((response, session, stream.into_send_stream(16)))
 }
 
 fn handle_payload<S>(

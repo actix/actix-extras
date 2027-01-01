@@ -4,6 +4,8 @@
 
 - **Breaking:** `Session` and `StreamingBody` are now worker-local.
 - Add `SharedSession`, `handle_shared_session()`, and `handle_shared_session_with_protocols()` to send messages from other threads.
+- Add `SharedWebSocket`, `handle_shared()`, and `handle_shared_with_protocols()` for a `Send` session and incoming stream.
+- Add `MessageStream::into_send_stream()` and `AggregatedMessageStream::into_send_stream()` to move incoming messages to another thread.
 
 ## 0.5.0
 
