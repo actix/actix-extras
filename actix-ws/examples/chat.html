@@ -5,7 +5,7 @@
         <script>
             function onLoad() {
                 console.log("BOOTING");
-                const socket = new WebSocket("ws://localhost:8080/ws");
+                const socket = new WebSocket(`ws://${location.host}${location.pathname}ws`);
                 const input = document.getElementById("chat-input");
                 const logs = document.getElementById("chat-logs");
 
