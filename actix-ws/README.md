@@ -58,6 +58,10 @@ async fn main() -> std::io::Result<()> {
 }
 ```
 
+## Choosing a worker
+
+Use `WebSocket` or `handle()` to process messages on the connection's worker. The session and its clones stay on that worker. All clones share a queue of 32 outgoing messages.
+
 ## Typed Messages (Optional)
 
 Enable the `serde-json` feature to send/receive typed messages using `serde_json`.
@@ -70,7 +74,7 @@ cargo run -p actix-ws --features serde-json --example json
 
 ## WebSocket Sub-Protocols
 
-Use `handle_with_protocols` when your server supports one or more `Sec-WebSocket-Protocol` values.
+Use `handle_with_protocols()` when your server supports one or more `Sec-WebSocket-Protocol` values.
 
 ```rust
 let (response, session, msg_stream) = actix_ws::handle_with_protocols(

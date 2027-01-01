@@ -419,10 +419,11 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "futures-util",
+ "local-channel",
  "serde",
  "serde_json",
+ "slab",
  "tokio",
- "tokio-util",
  "tracing",
  "tracing-subscriber 0.3.24",
 ]

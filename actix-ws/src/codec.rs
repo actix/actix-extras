@@ -321,7 +321,7 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::{CodecMessage, EncodedMessage};
-    use crate::{codec::CodecStreamError, stream::tests::payload_pair, Session};
+    use crate::{codec::CodecStreamError, session::local_channel, stream::tests::payload_pair};
 
     #[derive(Debug, Serialize, Deserialize, PartialEq)]
     struct TestMsg {
@@ -330,13 +330,12 @@ mod tests {
 
     #[tokio::test]
     async fn json_session_encodes_text_frames_by_default() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        let session = Session::new(tx);
+        let (session, mut rx) = local_channel();
 
         let mut session = session.with_codec::<TestMsg, _>(crate::codec::JsonCodec::default());
         session.send(&TestMsg { a: 123 }).await.unwrap();
 
-        match rx.recv().await.unwrap() {
+        match std::future::poll_fn(|cx| rx.poll_recv(cx)).await.unwrap() {
             Message::Text(text) => {
                 let s: &str = text.as_ref();
                 assert_eq!(s, r#"{"a":123}"#);
@@ -347,14 +346,13 @@ mod tests {
 
     #[tokio::test]
     async fn json_session_can_encode_binary_frames() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        let session = Session::new(tx);
+        let (session, mut rx) = local_channel();
 
         let mut session =
             session.with_codec::<TestMsg, _>(crate::codec::JsonCodec::default().binary());
         session.send(&TestMsg { a: 123 }).await.unwrap();
 
-        match rx.recv().await.unwrap() {
+        match std::future::poll_fn(|cx| rx.poll_recv(cx)).await.unwrap() {
             Message::Binary(bytes) => assert_eq!(bytes, Bytes::from_static(br#"{"a":123}"#)),
             other => panic!("expected binary frame, got: {other:?}"),
         }

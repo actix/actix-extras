@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `Session` and `StreamingBody` are now worker-local.
+
 ## 0.5.0
 
 - Raise the default frame size limit to 1 MiB.
