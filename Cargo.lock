@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "actix-codec"
-version = "0.5.4"
+version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c13df95297bcf9014dc89162b0cc69431e192e34e3b419612fc124cfcd45dbf"
+checksum = "b316aaaf83633c89b9f1c0c1f5b943be9deb473a7a0b9d62ee1e50a350c9ad56"
 dependencies = [
  "bitflags",
  "bytes",
