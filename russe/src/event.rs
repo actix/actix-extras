@@ -267,9 +267,11 @@ fn encode_comment_string(comment: &str) -> String {
 
 #[inline(never)]
 fn encode_comment_string_multiline(comment: &str, first_line_ending_idx: usize) -> String {
-    let mut dst = String::with_capacity(comment.len() + 4);
+    let first_end = line_ending_end(comment.as_bytes(), first_line_ending_idx);
+    let capacity = multiline_string_capacity(comment.len() + 4, comment.len(), first_end, 2);
+    let mut dst = String::with_capacity(capacity);
 
-    encode_string_lines(&mut dst, ": ", comment, first_line_ending_idx);
+    encode_string_lines::<false>(&mut dst, comment, first_end);
 
     dst
 }
@@ -385,13 +387,8 @@ fn encode_message_string_multiline(
     base_capacity: usize,
     first_line_ending_idx: usize,
 ) -> String {
-    let capacity = if data.len() > 1024 && first_line_ending_idx < 128 {
-        base_capacity
-            .checked_next_power_of_two()
-            .unwrap_or(base_capacity)
-    } else {
-        base_capacity
-    };
+    let first_end = line_ending_end(data.as_bytes(), first_line_ending_idx);
+    let capacity = multiline_string_capacity(base_capacity, data.len(), first_end, 6);
 
     let mut dst = String::with_capacity(capacity);
 
@@ -404,7 +401,7 @@ fn encode_message_string_multiline(
         );
     }
 
-    encode_string_lines(&mut dst, "data: ", data, first_line_ending_idx);
+    encode_string_lines::<true>(&mut dst, data, first_end);
 
     dst
 }
@@ -610,31 +607,118 @@ fn write_headers_bytes_coalesced(
     }
 }
 
+/// Estimates the output capacity for a multiline string field without scanning the full input.
+fn multiline_string_capacity(
+    base_capacity: usize,
+    text_len: usize,
+    first_end: usize,
+    prefix_len: usize,
+) -> usize {
+    let stride = first_end.max(4);
+    let estimated_lines = (text_len / stride).max(1);
+    let estimated_extra = estimated_lines
+        .saturating_mul(prefix_len)
+        .min(text_len.saturating_mul(2));
+
+    base_capacity.saturating_add(estimated_extra)
+}
+
+#[inline(always)]
+fn push_string_prefix<const IS_DATA: bool>(dst: &mut String) {
+    if IS_DATA {
+        dst.push_str("data: ");
+    } else {
+        dst.push_str(": ");
+    }
+}
+
 /// Prefixes each line, copies its original ending, and appends a blank line.
-fn encode_string_lines(
-    dst: &mut String,
-    prefix: &str,
-    mut text: &str,
-    first_line_ending_idx: usize,
-) {
-    let mut idx = first_line_ending_idx;
+fn encode_string_lines<const IS_DATA: bool>(dst: &mut String, text: &str, first_end: usize) {
+    push_string_prefix::<IS_DATA>(dst);
+    dst.push_str(&text[..first_end]);
 
-    loop {
-        dst.push_str(prefix);
+    let rest = &text[first_end..];
 
-        let end = line_ending_end(text.as_bytes(), idx);
-        dst.push_str(&text[..end]);
-        text = &text[end..];
+    if rest.len() >= 64 {
+        dispatch!(Level::new(), simd => write_string_lines_simd::<_, IS_DATA>(simd, dst, rest));
+    } else {
+        write_string_lines_scalar::<IS_DATA>(dst, rest);
+    }
+}
 
-        let Some(next) = memchr::memchr2(b'\r', b'\n', text.as_bytes()) else {
-            break;
-        };
+#[inline]
+fn write_string_lines_scalar<const IS_DATA: bool>(dst: &mut String, mut rest: &str) {
+    while let Some(idx) = memchr::memchr2(b'\r', b'\n', rest.as_bytes()) {
+        let end = line_ending_end(rest.as_bytes(), idx);
 
-        idx = next;
+        push_string_prefix::<IS_DATA>(dst);
+        dst.push_str(&rest[..end]);
+        rest = &rest[end..];
     }
 
-    dst.push_str(prefix);
-    dst.push_str(text);
+    push_string_prefix::<IS_DATA>(dst);
+    dst.push_str(rest);
+    dst.push_str("\n\n");
+}
+
+#[inline(always)]
+fn write_string_lines_simd<S: Simd, const IS_DATA: bool>(simd: S, dst: &mut String, rest: &str) {
+    let bytes = rest.as_bytes();
+    let lf_needle = u8x64::splat(simd, b'\n');
+    let cr_needle = u8x64::splat(simd, b'\r');
+
+    let mut span_start = 0usize;
+    let mut offset = 0usize;
+    let (chunks, _) = bytes.as_chunks::<64>();
+
+    for chunk in chunks {
+        let v = u8x64::from_slice(simd, chunk);
+        let either = v.simd_eq(lf_needle) | v.simd_eq(cr_needle);
+
+        if either.any_true() {
+            let mut mask = either.to_bitmask();
+
+            // Skip a leading LF already consumed as part of a CRLF at the end of the previous
+            // 64-byte chunk.
+            mask &= !u64::from(span_start > offset);
+
+            while mask != 0 {
+                let bit = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+
+                let idx = offset + bit;
+                let mut end = idx + 1;
+
+                if chunk[bit] == b'\r' && bytes.get(end) == Some(&b'\n') {
+                    end += 1;
+
+                    if bit < 63 {
+                        mask &= !(1u64 << (bit + 1));
+                    }
+                }
+
+                push_string_prefix::<IS_DATA>(dst);
+                dst.push_str(&rest[span_start..end]);
+                span_start = end;
+            }
+        }
+
+        offset += 64;
+    }
+
+    let mut scan_from = offset.max(span_start);
+
+    while let Some(rel) = memchr::memchr2(b'\r', b'\n', &bytes[scan_from..]) {
+        let end = line_ending_end(bytes, scan_from + rel);
+
+        push_string_prefix::<IS_DATA>(dst);
+        dst.push_str(&rest[span_start..end]);
+        span_start = end;
+        scan_from = end;
+    }
+
+    push_string_prefix::<IS_DATA>(dst);
+    dst.push_str(&rest[span_start..]);
     dst.push_str("\n\n");
 }
 
@@ -1049,5 +1133,59 @@ mod tests {
         let mut dst = BytesMut::new();
         event.encode_into(&mut dst).unwrap();
         assert_eq!(dst.as_ref(), expected.as_bytes());
+    }
+
+    #[test]
+    fn write_string_lines_simd_matches_scalar_across_boundaries() {
+        let cases = [
+            // Cross-chunk CRLF at byte 63/64 followed by a single remainder byte.
+            format!("{}\r\n", "a".repeat(63)),
+            // Cross-chunk CRLF at byte 63/64 followed by another chunk and trailing text.
+            format!("{}\r\n{}b\r\nc", "a".repeat(63), "x".repeat(70)),
+            // Bare CR at byte 63 followed by non-LF and another CR at byte 64.
+            format!("{}\r\r\n{}", "a".repeat(63), "y".repeat(64)),
+            // Consecutive CR/LF combinations spanning the 64-byte boundary.
+            format!("{}\r\r\n\n\r\n\r", "é".repeat(31)),
+            // Break-free middle chunks between line breaks.
+            format!(
+                "first\n{}\ncafé\r\n世界\r{}",
+                "z".repeat(200),
+                "w".repeat(65)
+            ),
+            // All-newline and all-CR payloads.
+            "\n".repeat(130),
+            "\r".repeat(130),
+            "\r\n".repeat(66),
+        ];
+
+        for case in &cases {
+            let mut expected_data = String::new();
+            write_string_lines_scalar::<true>(&mut expected_data, case);
+
+            let mut native_data = String::new();
+            dispatch!(Level::new(), simd => write_string_lines_simd::<_, true>(simd, &mut native_data, case));
+            assert_eq!(native_data, expected_data, "native data case: {case:?}");
+
+            let mut baseline_data = String::new();
+            dispatch!(Level::baseline(), simd => write_string_lines_simd::<_, true>(simd, &mut baseline_data, case));
+            assert_eq!(baseline_data, expected_data, "baseline data case: {case:?}");
+
+            let mut expected_comment = String::new();
+            write_string_lines_scalar::<false>(&mut expected_comment, case);
+
+            let mut native_comment = String::new();
+            dispatch!(Level::new(), simd => write_string_lines_simd::<_, false>(simd, &mut native_comment, case));
+            assert_eq!(
+                native_comment, expected_comment,
+                "native comment case: {case:?}"
+            );
+
+            let mut baseline_comment = String::new();
+            dispatch!(Level::baseline(), simd => write_string_lines_simd::<_, false>(simd, &mut baseline_comment, case));
+            assert_eq!(
+                baseline_comment, expected_comment,
+                "baseline comment case: {case:?}"
+            );
+        }
     }
 }

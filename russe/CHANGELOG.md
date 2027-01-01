@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Improve multiline message decoding performance by caching `data` field byte ranges.
+- Improve multiline `Event::into_bytestring` encoding performance with 64-byte SIMD line-ending scanning and upfront capacity estimation.
 
 ## 0.5.0
 
