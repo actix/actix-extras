@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Breaking:** `Session` and `StreamingBody` are now worker-local.
+- Add `SharedSession`, `handle_shared_session()`, and `handle_shared_session_with_protocols()` to send messages from other threads.
 
 ## 0.5.0
 

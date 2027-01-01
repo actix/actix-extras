@@ -1,7 +1,8 @@
 //! WebSockets for Actix Web.
 //!
 //! Use the [`WebSocket`] extractor to accept a connection. Return its response from the handler
-//! and spawn a task to handle messages.
+//! and spawn a task to handle messages on the same worker. Use [`handle_shared_session()`] to send
+//! messages from other threads.
 //!
 //! # Examples
 //!
@@ -92,13 +93,14 @@ mod stream;
 pub use self::{
     aggregated::{AggregatedMessage, AggregatedMessageStream},
     extract::WebSocket,
-    session::{Closed, Session},
+    session::{Closed, Session, SharedSession},
     stream::{MessageStream, StreamingBody},
 };
 
 /// Accepts a WebSocket connection on the current worker.
 ///
-/// Use [`handle_with_protocols()`] to negotiate subprotocols.
+/// Use [`handle_with_protocols()`] to negotiate subprotocols or [`handle_shared_session()`] to send
+/// messages from other threads.
 ///
 /// ```no_run
 /// use std::io;
@@ -158,16 +160,37 @@ pub fn handle_with_protocols(
     body: web::Payload,
     protocols: &[&str],
 ) -> Result<(HttpResponse, Session, MessageStream), actix_web::Error> {
-    handle_payload(req, body.into_inner(), protocols)
+    handle_payload(req, body.into_inner(), protocols, session::local_channel)
 }
 
-fn handle_payload(
+/// Accepts a WebSocket connection with a shared session and a worker-local frame stream.
+///
+/// Send the session or its clones to other threads. Keep the response and incoming stream on the
+/// connection's worker.
+pub fn handle_shared_session(
+    req: &HttpRequest,
+    body: web::Payload,
+) -> Result<(HttpResponse, SharedSession, MessageStream), actix_web::Error> {
+    handle_shared_session_with_protocols(req, body, &[])
+}
+
+/// Like [`handle_shared_session()`], with the subprotocol negotiation of [`handle_with_protocols()`].
+pub fn handle_shared_session_with_protocols(
+    req: &HttpRequest,
+    body: web::Payload,
+    protocols: &[&str],
+) -> Result<(HttpResponse, SharedSession, MessageStream), actix_web::Error> {
+    handle_payload(req, body.into_inner(), protocols, session::shared_channel)
+}
+
+fn handle_payload<S>(
     req: &HttpRequest,
     body: actix_web::dev::Payload,
     protocols: &[&str],
-) -> Result<(HttpResponse, Session, MessageStream), actix_web::Error> {
+    channel: fn() -> (S, session::SessionReceiver),
+) -> Result<(HttpResponse, S, MessageStream), actix_web::Error> {
     let mut response = handshake_with_protocols(req, protocols)?;
-    let (session, rx) = session::local_channel();
+    let (session, rx) = channel();
     let (connection_closed_tx, connection_closed_rx) = oneshot::channel();
 
     Ok((
@@ -245,6 +268,37 @@ mod tests {
         }
 
         req.to_http_request()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn shared_session_sends_while_stream_stays_local() {
+        use actix_web::{body::to_bytes, web, FromRequest as _};
+
+        let req = ws_request(Some("chat"));
+        let payload = web::Payload::extract(&req).await.unwrap();
+        let (response, mut session, mut stream) =
+            super::handle_shared_session_with_protocols(&req, payload, &["chat"]).unwrap();
+
+        assert_eq!(
+            response
+                .headers()
+                .get(header::SEC_WEBSOCKET_PROTOCOL)
+                .unwrap(),
+            "chat"
+        );
+
+        let worker = std::thread::current().id();
+        tokio::spawn(async move {
+            assert_ne!(worker, std::thread::current().id());
+            session.text("hello").await.unwrap();
+            session.close(None).await.unwrap();
+        })
+        .await
+        .unwrap();
+
+        let bytes = to_bytes(response.into_body()).await.unwrap();
+        assert_eq!(&bytes[..], b"\x81\x05hello\x88\x00");
+        assert!(stream.recv().await.is_none());
     }
 
     #[test]
