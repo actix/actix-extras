@@ -55,7 +55,7 @@ jobs:
           toolchain: ${{ matrix.version.version }}
 
       - name: Install cargo-hack,just
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-hack,just
 
@@ -130,7 +130,7 @@ jobs:
           toolchain: ${{ matrix.version.version }}
 
       - name: Install cargo-hack, just
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-hack,just
 
@@ -182,7 +182,7 @@ jobs:
           toolchain: nightly
 
       - name: Install just
-        uses: taiki-e/install-action@v2.90.11
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: just
 
