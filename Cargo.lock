@@ -32,7 +32,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "smallvec",
+ "smallvec 2.0.0",
  "tokio",
  "tracing",
  "tracing-subscriber 0.3.24",
@@ -73,7 +73,7 @@ dependencies = [
  "pin-project-lite",
  "rand 0.10.5",
  "sha1",
- "smallvec",
+ "smallvec 1.16.8",
  "tokio",
  "tokio-util",
  "tracing",
@@ -369,7 +369,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
- "smallvec",
+ "smallvec 1.16.8",
  "socket2",
  "time",
  "tokio",
@@ -1770,7 +1770,7 @@ dependencies = [
  "httpdate",
  "itoa",
  "pin-project-lite",
- "smallvec",
+ "smallvec 1.16.8",
  "tokio",
  "want",
 ]
@@ -1852,7 +1852,7 @@ dependencies = [
  "icu_normalizer_data",
  "icu_properties",
  "icu_provider",
- "smallvec",
+ "smallvec 1.16.8",
  "zerovec",
 ]
 
@@ -1905,7 +1905,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
 dependencies = [
  "idna_adapter",
- "smallvec",
+ "smallvec 1.16.8",
  "utf8_iter",
 ]
 
@@ -2962,7 +2962,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall",
- "smallvec",
+ "smallvec 1.16.8",
  "windows-link",
 ]
 
@@ -3791,9 +3791,15 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.7"
+version = "1.16.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+checksum = "b6aa7f1a21ff270100763253ce249fb77ec7838eb9cf1607f9ce5c900478484e"
+
+[[package]]
+name = "smallvec"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67e30a71d94fb456138fe66a47afec4a944113e0ae911e6f58237c089ed39915"
 
 [[package]]
 name = "socket2"
@@ -4448,7 +4454,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.20.0",
  "opentelemetry_sdk 0.20.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.1.4",
@@ -4465,7 +4471,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.21.0",
  "opentelemetry_sdk 0.21.2",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4483,7 +4489,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.22.0",
  "opentelemetry_sdk 0.22.1",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4501,7 +4507,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.23.0",
  "opentelemetry_sdk 0.23.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4519,7 +4525,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.24.0",
  "opentelemetry_sdk 0.24.1",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4537,7 +4543,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.25.0",
  "opentelemetry_sdk 0.25.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4555,7 +4561,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.26.0",
  "opentelemetry_sdk 0.26.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4573,7 +4579,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.27.1",
  "opentelemetry_sdk 0.27.1",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4591,7 +4597,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.28.0",
  "opentelemetry_sdk 0.28.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4609,7 +4615,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.29.1",
  "opentelemetry_sdk 0.29.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4627,7 +4633,7 @@ dependencies = [
  "once_cell",
  "opentelemetry 0.30.0",
  "opentelemetry_sdk 0.30.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4643,7 +4649,7 @@ checksum = "1ac28f2d093c6c477eaa76b23525478f38de514fa9aeb1285738d4b97a9552fc"
 dependencies = [
  "js-sys",
  "opentelemetry 0.31.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4659,7 +4665,7 @@ checksum = "adbc64cba7137545b8044cb1fe9814f7aacf3c6b5f9b45be8bb5db538befdb26"
 dependencies = [
  "js-sys",
  "opentelemetry 0.32.0",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4675,7 +4681,7 @@ checksum = "0a904802a1b902f43638b677ff2a650847e3b4404101b6c586d648e8c1e3e8fe"
 dependencies = [
  "js-sys",
  "opentelemetry 0.33.1",
- "smallvec",
+ "smallvec 1.16.8",
  "tracing",
  "tracing-core",
  "tracing-log 0.2.0",
@@ -4705,7 +4711,7 @@ dependencies = [
  "once_cell",
  "regex-automata",
  "sharded-slab",
- "smallvec",
+ "smallvec 1.16.8",
  "thread_local",
  "tracing",
  "tracing-core",
