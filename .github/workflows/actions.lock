@@ -9,20 +9,20 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'codspeedhq/action@v5.8.3'
-        - 'taiki-e/install-action@v2.90.11'
+        - 'taiki-e/install-action@v2.91.13'
         - 'useblacksmith/checkout@v1.8.3'
     '.github/workflows/ci-post-merge.yml':
         - 'actions-rust-lang/setup-rust-toolchain@v2.0.2'
-        - 'taiki-e/install-action@v2.90.11'
+        - 'taiki-e/install-action@v2.91.13'
         - 'useblacksmith/checkout@v1.8.3'
     '.github/workflows/ci.yml':
         - 'actions-rust-lang/setup-rust-toolchain@v2.0.2'
-        - 'taiki-e/install-action@v2.90.11'
+        - 'taiki-e/install-action@v2.91.13'
         - 'useblacksmith/checkout@v1.8.3'
     '.github/workflows/coverage.yml':
         - 'actions-rust-lang/setup-rust-toolchain@v2.0.2'
         - 'codecov/codecov-action@v7.2.0'
-        - 'taiki-e/install-action@v2.90.11'
+        - 'taiki-e/install-action@v2.91.13'
         - 'useblacksmith/checkout@v1.8.3'
     '.github/workflows/labeler.yml':
         - 'actions/checkout@v7.0.1'
@@ -146,9 +146,9 @@ dependencies:
         commit: 'sha1-fa9a24974447b01f323a039fb99616ba813a2037'
         owner_id: 43724913
         repo_id: 442947557
-    'taiki-e/install-action@v2.90.11':
-        ref: 'v2.90.11'
-        commit: 'sha1-073e1fd0bc889c9aee68dbaaa927cde1b5653a83'
+    'taiki-e/install-action@v2.91.13':
+        ref: 'v2.91.13'
+        commit: 'sha1-fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd'
         owner_id: 43724913
         repo_id: 442947557
     'useblacksmith/checkout@v1.8.3':
